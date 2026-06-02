@@ -1,0 +1,42 @@
+services:
+  cyberagent-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cyberagent-ctf-app
+    container_name: cyberagent-server
+    ports:
+      - "${FRANK1Q22_SERVER_PORT:-8000}:8000"
+    volumes:
+      - ./datas/cyberagent/:/root/.local/share/frank1q22/
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/projects', timeout=5)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 3s
+    restart: unless-stopped
+    command: ["uv", "run", "cyberagent", "serve", "--host", "0.0.0.0", "--no-access-log"]
+
+  cyberagent-dispatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cyberagent-ctf-app
+    container_name: cyberagent-dispatcher
+    env_file:
+      - .env
+    environment:
+      FRANK1Q22_SERVER_URL: "http://cyberagent-server:8000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./dispatch.yaml:/frank1q22/dispatch.yaml
+    depends_on:
+      cyberagent-server:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["uv", "run", "cyberagent", "dispatch", "--config", "dispatch.yaml"]

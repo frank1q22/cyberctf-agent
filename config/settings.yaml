@@ -1,0 +1,38 @@
+# Model configuration for CyberCTF Agent.
+# Runtime dispatch reads .env directly, but this file remains the canonical
+# model profile map for scripts and future UI integration.
+
+llm:
+  executor:
+    provider: openai
+    model: ${LLM_MODEL:-gpt-4o}
+    api_key: ${OPENAI_API_KEY:-}
+    base_url: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+    temperature: 0.3
+    max_tokens: 16384
+    timeout: 180
+
+  strategist:
+    provider: openai
+    model: ${STRATEGIST_MODEL:-}
+    api_key: ${STRATEGIST_API_KEY:-}
+    base_url: ${STRATEGIST_BASE_URL:-}
+    temperature: 0.4
+    max_tokens: 8192
+    timeout: 300
+
+  writeup:
+    provider: ${WRITEUP_PROVIDER:-openai}
+    model: ${WRITEUP_MODEL:-}
+    api_key: ${WRITEUP_API_KEY:-}
+    base_url: ${WRITEUP_BASE_URL:-}
+    temperature: 0.2
+    max_tokens: 8192
+    timeout: 180
+
+  models:
+    deepseek-v4-pro:
+      provider: openai
+      model: deepseek-v4-pro
+      api_key: ${DEEPSEEK_API_KEY:-}
+      base_url: https://api.deepseek.com/v1

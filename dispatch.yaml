@@ -1,0 +1,59 @@
+# CyberCTF Agent dispatcher config.
+# Values in ${VAR} and ${VAR:-default} form are loaded from .env.
+
+server: "${FRANK1Q22_SERVER_URL:-http://127.0.0.1:8000}"
+
+common_env:
+  CYBERAGENT_MODE: "ctf"
+  CTF_WORKDIR: "/home/kali/workspace"
+  PATH_PREFIX: "${PATH_PREFIX:-}"
+  KALI_MCP_SERVER_URL: "${KALI_MCP_SERVER_URL:-}"
+
+runtime:
+  interval: 3
+  max_workers: ${FRANK1Q22_MAX_WORKERS:-1}
+  max_running_projects: ${FRANK1Q22_MAX_RUNNING_PROJECTS:-1}
+  max_project_workers: ${FRANK1Q22_MAX_PROJECT_WORKERS:-1}
+  healthcheck_timeout: ${FRANK1Q22_HEALTHCHECK_TIMEOUT:-60}
+  startup_healthcheck_required: ${FRANK1Q22_STARTUP_HEALTHCHECK_REQUIRED:-false}
+  prompt_group: "ctf"
+  auto_probe: ${CYBERAGENT_AUTO_PROBE:-true}
+  auto_probe_timeout: ${CYBERAGENT_AUTO_PROBE_TIMEOUT:-25}
+
+tasks:
+  bootstrap:
+    timeout: ${FRANK1Q22_BOOTSTRAP_TIMEOUT:-900}
+    conclude_timeout: ${FRANK1Q22_CONCLUDE_TIMEOUT:-120}
+  reason:
+    timeout: ${FRANK1Q22_REASON_TIMEOUT:-420}
+    max_intents: ${FRANK1Q22_REASON_MAX_INTENTS:-3}
+  explore:
+    timeout: ${FRANK1Q22_EXPLORE_TIMEOUT:-900}
+    conclude_timeout: ${FRANK1Q22_CONCLUDE_TIMEOUT:-120}
+
+container:
+  mode: "${CYBERAGENT_EXECUTION_MODE:-local}"
+  local_workdir: "${CYBERAGENT_LOCAL_WORKDIR:-.cyberagent/workspaces}"
+  image: "${CYBERAGENT_WORKER_IMAGE:-cyberagent-ctf-worker:latest}"
+  network_mode: "${CYBERAGENT_WORKER_NETWORK:-host}"
+  completed_action: "${CYBERAGENT_COMPLETED_ACTION:-stop}"
+  cap_add:
+    - "NET_RAW"
+    - "NET_ADMIN"
+
+workers:
+  - name: "${CYBERAGENT_WORKER_NAME:-ctf_executor}"
+    type: "${CYBERAGENT_WORKER_TYPE:-codex}"
+    task_types: [bootstrap, reason, explore]
+    max_running: ${FRANK1Q22_CODEX_WORKERS:-1}
+    priority: 0
+    env:
+      CODEX_MODEL: "${LLM_MODEL:-gpt-4o}"
+      CODEX_BASE_URL: "${OPENAI_BASE_URL:-https://api.openai.com/v1}"
+      CODEX_WIRE_API: "${CODEX_WIRE_API:-responses}"
+      CODEX_HEALTHCHECK_PATH: "${CODEX_HEALTHCHECK_PATH:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      ANTHROPIC_MODEL: "${LLM_MODEL:-claude-sonnet-4-5}"
+      ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:-https://api.anthropic.com}"
+      ANTHROPIC_AUTH_TOKEN: "${ANTHROPIC_AUTH_TOKEN}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
