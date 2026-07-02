@@ -4,6 +4,15 @@ This container is a dedicated workspace for authorized CTF challenges. The
 current directory is safe for challenge notes, scripts, payloads, decoded files,
 pcaps, extracted binaries, and command output.
 
+## Workspace
+
+If the environment variable `FRANK1Q22_INTENT_DIR` is set, treat it as your
+scratch directory for this task: create it if missing and save scripts,
+payloads, decoded files, and command output there. Reference those absolute
+paths in the `artifacts` field of your final JSON fact. Keeping each task's
+files under its own directory avoids clobbering work from parallel tasks that
+share this container.
+
 ## Scope
 
 - Operate only on the challenge target, files, URLs, IPs, and ports given in the
@@ -38,3 +47,17 @@ pcaps, extracted binaries, and command output.
 Claim completion only when the flag or final objective is directly verified.
 Return concise JSON through the assigned prompt contract; do not include long
 logs or raw binary data in the JSON.
+
+## Returning the result reliably
+
+The final JSON object required by the prompt contract is the only thing the
+dispatcher parses. To make parsing robust against verbose tool logs, if the
+environment variable `FRANK1Q22_RESULT_FILE` is set, write that single JSON
+object (and nothing else) to that exact file path before you finish, in
+addition to printing it. Create parent directories as needed, for example:
+
+```bash
+mkdir -p "$(dirname "$FRANK1Q22_RESULT_FILE")" && printf '%s' "$RESULT_JSON" > "$FRANK1Q22_RESULT_FILE"
+```
+
+If you cannot write the file, just print the JSON object as usual.

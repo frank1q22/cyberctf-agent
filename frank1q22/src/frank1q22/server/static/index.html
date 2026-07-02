@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -14,13 +14,68 @@
 <script src="/static/vendor/elk.bundled.js"></script>
 <script src="/static/vendor/cytoscape-elk.js"></script>
 <script defer src="/static/vendor/alpine.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;450;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
+  /* ── CyberCTF dark-teal theme (aligned with site/index.html) ──
+     The Tailwind palette tokens are remapped in the config below; these rules
+     cover what utility remapping can't: the page/canvas surfaces, scrollbars,
+     and the literal `white` surfaces (kept literal so `text-white` on accent
+     buttons stays readable, so their backgrounds are repainted dark here). */
+  :root {
+    --bg: #06101a; --bg-soft: #081522; --surface: #0b1a29; --surface-2: #0f2334;
+    --line: rgba(230,251,255,0.09); --line-strong: rgba(230,251,255,0.18);
+    --cyan: #19d8ff; --fact: #4df06d; --intent: #8d6bff; --hint: #ffb451;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  }
   [x-cloak] { display: none !important; }
-  #cy { width: 100%; height: 100%; }
-  ::-webkit-scrollbar { width: 5px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
-  .overlay { background: rgba(15,23,42,0.25); backdrop-filter: blur(6px); }
+  body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; font-feature-settings: "cv05","ss01"; }
+  .app-bg {
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(1200px 620px at 78% -8%, rgba(25, 216, 255, 0.10), transparent 60%),
+      radial-gradient(1000px 560px at 8% 4%, rgba(141, 107, 255, 0.08), transparent 55%),
+      linear-gradient(rgba(230, 251, 255, 0.022) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(230, 251, 255, 0.022) 1px, transparent 1px);
+    background-size: auto, auto, 40px 40px, 40px 40px;
+    background-attachment: fixed;
+  }
+  #cy {
+    width: 100%;
+    height: 100%;
+    background-color: #081522;
+    background-image:
+      linear-gradient(rgba(125, 211, 252, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(125, 211, 252, 0.05) 1px, transparent 1px);
+    background-size: 28px 28px, 28px 28px;
+  }
+  /* Repaint literal white surfaces to dark glass. */
+  .bg-white, .bg-white\/95, .bg-white\/92, .bg-white\/90, .bg-white\/80 { background-color: rgba(11, 26, 41, 0.92) !important; }
+  .backdrop-blur { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  /* Contrast fixes for the remapped palette:
+     bright accent fills (cyan/green/gold) need DARK label text, not white
+     (white-on-neon is unreadable and off-brand vs the marketing site). */
+  .bg-brand-500, .bg-brand-600, .bg-teal-500, .bg-teal-600,
+  .bg-amber-500, .bg-amber-600, .bg-sky-500, .bg-sky-600 { color: #041018 !important; }
+  /* slate-800/900 are the neutral "dark" buttons + default toast; the inverted
+     slate ramp turned them near-white, which hid their white text. Force them
+     back to a dark surface so text-white reads. */
+  .bg-slate-800 { background-color: #12293c !important; }
+  .hover\:bg-slate-900:hover, .bg-slate-900 { background-color: #0b1a29 !important; }
+  /* Form controls don't inherit text color; the browser default (near-black)
+     is invisible on the dark modal surfaces. Force light text + a dark field. */
+  input, textarea, select { color: #eef6fb; background-color: rgba(8, 21, 34, 0.6); }
+  input::placeholder, textarea::placeholder { color: #5d7286; }
+  select option { color: #eef6fb; background-color: #0b1a29; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: #1c3247; border-radius: 9999px; border: 3px solid var(--bg); background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #294863; background-clip: padding-box; }
+  * { scrollbar-width: thin; scrollbar-color: #1c3247 transparent; }
+  ::selection { background: rgba(25, 216, 255, 0.24); color: #fff; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+  .overlay { background: rgba(3, 10, 18, 0.62); backdrop-filter: blur(8px); }
   .timeline-flash { animation: timelineFlash 1s ease-out; }
   .reason-chip-running { animation: reasonChipGlow 1.8s ease-in-out infinite; }
   .intent-chip-running { animation: intentChipGlow 1.8s ease-in-out infinite; }
@@ -214,19 +269,38 @@
   }
 </style>
 <script>
+  // Dark-teal "CyberCTF" theme, aligned with the marketing site (site/index.html).
+  // Instead of rewriting ~500 utility classes, we remap the palette tokens the UI
+  // already uses so the same class names render on a dark neon surface:
+  //   slate  = neutral ramp, INVERTED (slate-50 = dark surface … slate-800 = light text)
+  //   brand/sky = cyan accent   teal = fact green   violet = intent purple
+  //   amber = hint/reason gold   rose = goal/destructive red   orange = feedback
+  // The `white` keyword is intentionally left literal so `text-white` stays readable
+  // on accent buttons; `bg-white*` surfaces are overridden to a dark surface in CSS.
   tailwind.config = {
     theme: {
-      fontFamily: { sans: ['-apple-system','BlinkMacSystemFont','Inter','Segoe UI','sans-serif'] },
+      fontFamily: { sans: ['Inter','-apple-system','BlinkMacSystemFont','Segoe UI','sans-serif'] },
       extend: {
         colors: {
-          brand: { 50:'#eef2ff',100:'#e0e7ff',200:'#c7d2fe',300:'#a5b4fc',400:'#818cf8',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' }
+          brand: { 50:'#08222c',100:'#0a2b38',200:'#0e3a4a',300:'#1aa5c8',400:'#19d8ff',500:'#19d8ff',600:'#12b8e0',700:'#0e9ec2',800:'#0b7f9c',900:'#095f75' },
+          slate: { 50:'#0b1a29',100:'#0f2334',200:'#1e3346',300:'#5d7286',400:'#8fa3b5',500:'#a3b6c8',600:'#c3d2df',700:'#dce7f0',800:'#eef6fb',900:'#f5fafd' },
+          teal:  { 50:'#0c1f16',100:'#123123',200:'#1a5136',300:'#2aa757',400:'#37d96a',500:'#4df06d',600:'#6df58a',700:'#93f8ab',800:'#b9fbcd',900:'#defde6' },
+          amber: { 50:'#241a08',100:'#3a2c10',200:'#5a4420',300:'#b5851f',400:'#f5b02e',500:'#ffb451',600:'#ffc978',700:'#ffdba5',800:'#ffe6bd',900:'#fff2dd' },
+          violet:{ 50:'#150f24',100:'#1d1533',200:'#2e2150',300:'#6b52c9',400:'#a487ff',500:'#8d6bff',600:'#b6a2ff',700:'#cabaff',800:'#ded3ff',900:'#efe9ff' },
+          sky:   { 50:'#08222c',100:'#0a2b38',200:'#0e3a4a',300:'#1aa5c8',400:'#19d8ff',500:'#19d8ff',600:'#7fe3ff',700:'#a9ecff',800:'#cef4ff',900:'#e7faff' },
+          indigo:{ 50:'#150f24',100:'#1d1533',200:'#2e2150',300:'#6b52c9',400:'#a487ff',500:'#8d6bff',600:'#8d6bff',700:'#7a5cf0',800:'#6446d6',900:'#4f34b0' },
+          rose:  { 50:'#2a0f16',100:'#3d1520',200:'#5a2230',300:'#c23350',400:'#fb5c78',500:'#f43f5e',600:'#ff7089',700:'#ff9bab',800:'#ffc2cd',900:'#ffe4e9' },
+          orange:{ 50:'#241305',100:'#3a2210',200:'#5a3216',300:'#c2601f',400:'#fb923c',500:'#f97316',600:'#ffb066',700:'#ffc78f',800:'#ffdcb8',900:'#fff0e0' },
+          emerald:{ 50:'#0c1f16',100:'#123123',200:'#1a5136',300:'#2aa757',400:'#37d96a',500:'#4df06d',600:'#6df58a',700:'#93f8ab',800:'#b9fbcd',900:'#defde6' },
+          green: { 50:'#0c1f16',100:'#123123',200:'#1a5136',300:'#2aa757',400:'#37d96a',500:'#4df06d',600:'#6df58a',700:'#93f8ab',800:'#b9fbcd',900:'#defde6' },
+          red:   { 50:'#2a0f16',100:'#3d1520',200:'#5a2230',300:'#c23350',400:'#fb5c78',500:'#f43f5e',600:'#ff7089',700:'#ff9bab',800:'#ffc2cd',900:'#ffe4e9' }
         }
       }
     }
   }
 </script>
 </head>
-<body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="frank1q22App()">
+<body class="app-bg text-slate-800 h-screen flex flex-col overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="frank1q22App()">
 
 <!-- ═══════════ PROJECT LIST VIEW ═══════════ -->
 <div x-show="view === 'list'" x-cloak class="flex-1 flex flex-col overflow-hidden">
@@ -236,6 +310,10 @@
         <img src="/static/favicon.svg" alt="" class="w-5 h-5 block">
       </div>
       <span class="font-semibold text-slate-700 tracking-tight">CyberCTF Agent</span>
+      <a href="/" class="ml-1 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-700 transition shrink-0" title="返回官网首页">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10"/></svg>
+        官网首页
+      </a>
     </div>
     <div class="flex-1"></div>
     <div class="flex items-center gap-3 text-[11px] text-slate-400">
@@ -416,6 +494,10 @@
       <span class="px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-[0.12em] shrink-0"
         :class="projectStatusBadgeClass(project.project.status)"
         x-text="statusLabel(project.project.status)"></span>
+      <span x-show="reopenCount() > 0"
+        class="px-1.5 py-0.5 rounded-full text-[9px] font-semibold tracking-[0.06em] shrink-0 bg-orange-50 text-orange-700 border border-orange-200"
+        :title="`此项目曾完成后被打回 ${reopenCount()} 次，随后继续探索`"
+        x-text="`曾被打回 ${reopenCount()}`"></span>
     </div>
     <div class="flex-1"></div>
     <div class="flex items-center gap-4 text-xs text-slate-400">
@@ -636,8 +718,8 @@
             <div class="px-4 py-3 border-b border-teal-100 bg-teal-50/80">
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <p class="text-[10px] font-semibold text-teal-600 uppercase tracking-widest">完成结果</p>
-                  <h3 class="mt-1 text-sm font-semibold text-slate-700 break-words" x-text="completionFlag() || completionFactRecord().id"></h3>
+                  <p class="text-[10px] font-semibold text-teal-600 uppercase tracking-widest" x-text="completionFlag() ? '已验证 Flag' : (completionSuspectedFlag() ? '疑似 Flag（未验证）' : '完成结果')"></p>
+                  <h3 class="mt-1 text-sm font-semibold text-slate-700 break-words" x-text="completionFlag() || completionSuspectedFlag() || completionFactRecord().id"></h3>
                 </div>
                 <button type="button" @click="copyText(readableFactDescription(completionFactRecord()))"
                   class="h-7 px-2 rounded-lg border border-teal-200 text-[11px] text-teal-700 hover:bg-teal-50 transition shrink-0">复制</button>
@@ -645,6 +727,18 @@
             </div>
             <div class="p-4 space-y-3">
               <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="readableFactDescription(completionFactRecord())"></p>
+              <template x-if="completionFactRecords().length > 1">
+                <div class="pt-3 border-t border-slate-100 space-y-2">
+                  <p class="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">全部完成依据（联合）</p>
+                  <template x-for="fact in completionFactRecords()" :key="fact.id">
+                    <button type="button" @click="selectFact(fact.id); centerGraphOnFact(fact.id)"
+                      class="w-full text-left flex items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50 transition">
+                      <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 bg-brand-50 text-brand-700" x-text="fact.id"></span>
+                      <span class="text-xs text-slate-600 break-words" x-text="summarizeFactLabel(fact)"></span>
+                    </button>
+                  </template>
+                </div>
+              </template>
               <template x-if="completionIntentRecord()">
                 <div class="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-2">
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成依据</span><span class="font-mono text-slate-600 text-right break-all" x-text="completionIntentRecord().id"></span></div>
@@ -1105,6 +1199,10 @@
           <option value="elk_lr">ELK →</option>
         </select>
       </div>
+      <div>
+        <label class="text-[11px] text-slate-400 mb-1 block font-medium">API 令牌（仅服务端启用鉴权时需要）</label>
+        <input x-model="localPrefs.api_token" type="password" placeholder="留空表示无鉴权" autocomplete="off" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400 transition placeholder:text-slate-300">
+      </div>
       <p class="text-[11px] text-slate-400">只保存在当前浏览器。</p>
     </div>
     <div class="flex justify-end gap-2 mt-5">
@@ -1207,6 +1305,8 @@ function frank1q22App() {
     selectedProjectId: '',
     polling: true,
     pollTimer: null,
+    _eventSource: null,
+    _eventsProjectId: null,
     cy: null,
     sideTab: 'detail',
     selectedNode: null,
@@ -1253,7 +1353,7 @@ function frank1q22App() {
     hintForm: { content: '' },
     reopenForm: { projectId: '', projectTitle: '', description: '' },
     renameForm: { projectId: '', originalTitle: '', title: '' },
-    localPrefs: { actor_name: 'Human', layout_mode: 'dagre_tb' },
+    localPrefs: { actor_name: 'Human', layout_mode: 'dagre_tb', api_token: '' },
     settingsForm: { intent_timeout: 5, reason_timeout: 5 },
     deleteConfirm: { id: '', title: '' },
     isDeletingProject: false,
@@ -1304,8 +1404,15 @@ function frank1q22App() {
       }
     },
 
+    authHeaders(extra = {}) {
+      const headers = { ...extra };
+      const token = (this.localPrefs.api_token || '').trim();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      return headers;
+    },
+
     async api(method, path, body) {
-      const opts = { method, headers: { 'Content-Type': 'application/json' } };
+      const opts = { method, headers: this.authHeaders({ 'Content-Type': 'application/json' }) };
       if (body) opts.body = JSON.stringify(body);
       const r = await fetch(path, opts);
       if (r.status === 204) return null;
@@ -1320,7 +1427,7 @@ function frank1q22App() {
     },
 
     async fetchText(path) {
-      const r = await fetch(path);
+      const r = await fetch(path, { headers: this.authHeaders() });
       const text = await r.text();
       if (!r.ok) {
         let detail = text;
@@ -1368,6 +1475,7 @@ function frank1q22App() {
         } else {
           const parsed = JSON.parse(raw);
           if (typeof parsed.actor_name === 'string') this.localPrefs.actor_name = parsed.actor_name;
+          if (typeof parsed.api_token === 'string') this.localPrefs.api_token = parsed.api_token;
           if (this.isValidLayoutMode(parsed.layout_mode)) {
             this.localPrefs.layout_mode = parsed.layout_mode;
           } else if (parsed.layout_dir === 'TB' || parsed.layout_dir === 'LR') {
@@ -1463,6 +1571,20 @@ function frank1q22App() {
       );
     },
 
+    // A reopen writes a concluded intent with description 'external_feedback'
+    // (see reopen_project in routers/projects.py). Its presence is the only
+    // graph trace that the project was completed once and then reopened, since
+    // reopen deletes the original goal edge. Surfacing it keeps the "we
+    // submitted a wrong answer and kept going" story visible.
+    isExternalFeedbackIntent(intent) {
+      return Boolean(intent && intent.description === 'external_feedback' && intent.to);
+    },
+
+    reopenCount() {
+      if (!this.project) return 0;
+      return this.project.intents.filter(intent => this.isExternalFeedbackIntent(intent)).length;
+    },
+
     openIntentNodeType(intent) {
       if (this.isBootstrapIntent(intent)) return intent.worker ? 'bootstrap_running' : 'bootstrap_pending';
       return intent.worker ? 'in_progress' : 'unclaimed';
@@ -1530,29 +1652,29 @@ function frank1q22App() {
     highlightYamlScalar(value) {
       const escaped = this.escapeHtml(value);
       if (!value.trim()) return escaped;
-      if (/^\s*#.*$/.test(value)) return `<span style="color:#64748b">${escaped}</span>`;
-      if (/^\s*['"].*['"]\s*$/.test(value)) return `<span style="color:#15803d">${escaped}</span>`;
-      if (/^\s*\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})\s*$/.test(value)) return `<span style="color:#b45309">${escaped}</span>`;
-      if (/^\s*(true|false|null|~)\s*$/i.test(value)) return `<span style="color:#b91c1c">${escaped}</span>`;
-      if (/^\s*-?\d+(\.\d+)?\s*$/.test(value)) return `<span style="color:#0f766e">${escaped}</span>`;
-      if (/^\s*(origin|goal|f\d+|i\d+)\s*$/i.test(value)) return `<span style="color:#6d28d9">${escaped}</span>`;
-      return `<span style="color:#0f172a">${escaped}</span>`;
+      if (/^\s*#.*$/.test(value)) return `<span style="color:#64798d">${escaped}</span>`;
+      if (/^\s*['"].*['"]\s*$/.test(value)) return `<span style="color:#4df06d">${escaped}</span>`;
+      if (/^\s*\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})\s*$/.test(value)) return `<span style="color:#ffb451">${escaped}</span>`;
+      if (/^\s*(true|false|null|~)\s*$/i.test(value)) return `<span style="color:#fb5c78">${escaped}</span>`;
+      if (/^\s*-?\d+(\.\d+)?\s*$/.test(value)) return `<span style="color:#19d8ff">${escaped}</span>`;
+      if (/^\s*(origin|goal|f\d+|i\d+)\s*$/i.test(value)) return `<span style="color:#a487ff">${escaped}</span>`;
+      return `<span style="color:#dce7f0">${escaped}</span>`;
     },
 
     highlightYamlLine(line) {
       if (/^\s*$/.test(line)) return '';
-      if (/^\s*#/.test(line)) return `<span style="color:#64748b">${this.escapeHtml(line)}</span>`;
+      if (/^\s*#/.test(line)) return `<span style="color:#64798d">${this.escapeHtml(line)}</span>`;
 
       const listKeyMatch = line.match(/^(\s*-\s+)([^:#\n][^:]*):(.*)$/);
       if (listKeyMatch) {
         const [, prefix, key, rest] = listKeyMatch;
-        return `${this.escapeHtml(prefix)}<span style="color:#7dd3fc">${this.escapeHtml(key)}</span>:${this.highlightYamlScalar(rest)}`;
+        return `${this.escapeHtml(prefix)}<span style="color:#19d8ff">${this.escapeHtml(key)}</span>:${this.highlightYamlScalar(rest)}`;
       }
 
       const keyMatch = line.match(/^(\s*)([^:#\n][^:]*):(.*)$/);
       if (keyMatch) {
         const [, indent, key, rest] = keyMatch;
-        return `${this.escapeHtml(indent)}<span style="color:#7dd3fc">${this.escapeHtml(key)}</span>:${this.highlightYamlScalar(rest)}`;
+        return `${this.escapeHtml(indent)}<span style="color:#19d8ff">${this.escapeHtml(key)}</span>:${this.highlightYamlScalar(rest)}`;
       }
 
       const listValueMatch = line.match(/^(\s*-\s+)(.*)$/);
@@ -1566,12 +1688,12 @@ function frank1q22App() {
 
     yamlSectionTint(sectionName) {
       const tints = {
-        project: { header: '#eff6ff', body: '#fafcff', itemA: '#f3f8ff', itemB: '#edf5ff' },
-        hints: { header: '#fffbeb', body: '#fffef8', itemA: '#fffaf0', itemB: '#fff6e8' },
-        facts: { header: '#eef2ff', body: '#fafaff', itemA: '#f5f7ff', itemB: '#eef3ff' },
-        intents: { header: '#ecfdf5', body: '#f8fdfb', itemA: '#f1fbf5', itemB: '#eaf8ef' },
+        project: { header: '#0a2233', body: '#081522', itemA: '#0b1c2b', itemB: '#0e2436' },
+        hints:   { header: '#241a08', body: '#0f1608', itemA: '#1a1305', itemB: '#221a0a' },
+        facts:   { header: '#0c2417', body: '#081711', itemA: '#0c1f16', itemB: '#0f2a1c' },
+        intents: { header: '#170f28', body: '#0f0a1c', itemA: '#150f24', itemB: '#1c1430' },
       };
-      return tints[sectionName] || { header: '#f8fafc', body: '#ffffff', itemA: '#f8fafc', itemB: '#f1f5f9' };
+      return tints[sectionName] || { header: '#0b1a29', body: '#081522', itemA: '#0b1a29', itemB: '#0f2334' };
     },
 
     async copyYamlPreview() {
@@ -1659,19 +1781,19 @@ function frank1q22App() {
           background = activeItemStripe === 0 ? tint.itemA : tint.itemB;
         }
 
-        return `<div style="white-space:pre;padding:0 16px;background:${background};font-weight:${fontWeight};color:#0f172a">${lineHtml}</div>`;
+        return `<div style="white-space:pre;padding:0 16px;background:${background};font-weight:${fontWeight};color:#dce7f0">${lineHtml}</div>`;
       }).join('');
     },
 
     highlightTimeline(text) {
       const lines = String(text ?? '').split('\n');
-      const stripes = ['#fffbf5', '#fef5ee'];
+      const stripes = ['#081522', '#0b1a29'];
       let blockIndex = -1;
       return lines.map((line) => {
         if (/^\[/.test(line)) blockIndex++;
         const bg = blockIndex < 0 ? stripes[0] : stripes[blockIndex % 2];
         const isBlank = /^\s*$/.test(line);
-        return `<div style="white-space:pre;padding:0 16px;background:${bg};color:#0f172a">${isBlank ? '&nbsp;' : this.escapeHtml(line)}</div>`;
+        return `<div style="white-space:pre;padding:0 16px;background:${bg};color:#dce7f0">${isBlank ? '&nbsp;' : this.escapeHtml(line)}</div>`;
       }).join('');
     },
 
@@ -1760,7 +1882,32 @@ function frank1q22App() {
     },
 
     async loadProject(id) {
-      try { this.project = await this.api('GET', `/projects/${id}`); } catch(e) { this.showToast(e.message, 'error'); }
+      // Conditional GET: a 304 means the graph is unchanged since the last
+      // poll, so we keep the current this.project and signal "no change" to let
+      // the caller skip a re-render. Returns true when project data was
+      // (re)loaded, false when unchanged.
+      try {
+        const headers = this.authHeaders();
+        const prevTag = this._projectETags?.[id];
+        if (prevTag) headers['If-None-Match'] = prevTag;
+        const r = await fetch(`/projects/${id}`, { headers });
+        if (r.status === 304) return false;
+        const data = await r.json();
+        if (!r.ok) {
+          let msg = `HTTP ${r.status}`;
+          if (typeof data.detail === 'string') msg = data.detail;
+          else if (Array.isArray(data.detail)) msg = data.detail.map(e => e.msg).join('; ');
+          throw new Error(msg);
+        }
+        if (!this._projectETags) this._projectETags = {};
+        const tag = r.headers.get('ETag');
+        if (tag) this._projectETags[id] = tag; else delete this._projectETags[id];
+        this.project = data;
+        return true;
+      } catch(e) {
+        this.showToast(e.message, 'error');
+        return false;
+      }
     },
 
     async toggleProjectStop() {
@@ -2260,7 +2407,11 @@ function frank1q22App() {
       this.selectedNode = null;
       this.selectedFacts = [];
       this.selectedTimelineEntryId = null;
+      // Force a full fetch on open: a leftover ETag from a previous visit could
+      // otherwise 304 and leave this.project null right before initGraph.
+      if (this._projectETags) delete this._projectETags[id];
       await this.loadProject(id);
+      this.subscribeProjectEvents(id);
       this.view = 'graph';
       if (location.hash !== `#/projects/${id}`) location.hash = `/projects/${id}`;
       this.$nextTick(() => {
@@ -2288,6 +2439,7 @@ function frank1q22App() {
         this._timelineEventsCache = [];
         this.polling = true;
       }
+      this.closeProjectEvents();
       this.view = 'list';
       this.shouldRestoreProjectListScroll = true;
       this.project = null;
@@ -2301,12 +2453,45 @@ function frank1q22App() {
       this.loadProjects().then(() => this.restoreProjectListScroll());
     },
 
+    subscribeProjectEvents(id) {
+      // Live updates via SSE. On each structural change the server pushes a
+      // tiny event and we do a conditional refresh. Falls back silently to the
+      // existing poll loop when EventSource is unavailable or errors out
+      // (EventSource auto-reconnects; the poll keeps the view fresh meanwhile).
+      this.closeProjectEvents();
+      if (typeof EventSource === 'undefined') return;
+      const token = (this.localPrefs.api_token || '').trim();
+      const url = `/projects/${id}/events` + (token ? `?token=${encodeURIComponent(token)}` : '');
+      try {
+        const es = new EventSource(url);
+        this._eventsProjectId = id;
+        const refresh = async () => {
+          if (this.selectedProjectId !== id || this.view !== 'graph' || this.replay.active) return;
+          const changed = await this.loadProject(id);
+          if (changed) this.updateGraph();
+        };
+        es.addEventListener('change', refresh);
+        es.addEventListener('deleted', () => { if (this.selectedProjectId === id) this.backToList(); });
+        this._eventSource = es;
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    closeProjectEvents() {
+      if (this._eventSource) {
+        try { this._eventSource.close(); } catch (e) {}
+        this._eventSource = null;
+        this._eventsProjectId = null;
+      }
+    },
+
     startPolling() {
       this.pollTimer = setInterval(async () => {
         if (!this.polling) return;
         if (this.selectedProjectId && this.view === 'graph') {
-          await this.loadProject(this.selectedProjectId);
-          this.updateGraph();
+          const changed = await this.loadProject(this.selectedProjectId);
+          if (changed) this.updateGraph();
         } else {
           await this.loadProjects();
         }
@@ -2332,9 +2517,28 @@ function frank1q22App() {
       for (const intent of this.project.intents) {
         const lbl = this.intentGraphLabel(intent);
         if (intent.to) {
-          for (const src of intent.from) {
-            edges.push({ data: { id: `${intent.id}_${src}`, source: src, target: intent.to, intentId: intent.id, label: lbl, status: 'concluded' }});
-          }
+          // A multi-source intent is one hyperedge: several facts jointly drive
+          // a single exploration. Rendering N independent arrows with identical
+          // labels reads as N separate intents and loses that "joint" meaning.
+          // Mark every segment as joint, label it once (with a joint suffix),
+          // and share a distinct color so the arrows read as one intent. Edge
+          // ids stay `${intent.id}_${src}` so lineage highlight and centering
+          // keep working unchanged.
+          const isJoint = intent.from.length > 1;
+          intent.from.forEach((src, index) => {
+            const jointLabel = isJoint
+              ? (index === 0 ? `${lbl}（联合 ${intent.from.join('+')}）` : '')
+              : lbl;
+            edges.push({ data: {
+              id: `${intent.id}_${src}`,
+              source: src,
+              target: intent.to,
+              intentId: intent.id,
+              label: jointLabel,
+              status: 'concluded',
+              edgeType: isJoint ? 'joint' : undefined,
+            }});
+          });
         } else {
           const phId = `_ph_${intent.id}`;
           const nodeSize = this.openIntentNodeSize(intent);
@@ -2380,28 +2584,34 @@ function frank1q22App() {
     },
 
     graphStyles() {
-      const common = { 'text-valign':'center','text-halign':'center','font-family':'-apple-system,BlinkMacSystemFont,Inter,sans-serif' };
+      // Neon palette aligned with the marketing site (site/index.html):
+      // origin=cyan · fact=green · goal=gold · intent(working)=purple · bootstrap=orange,
+      // all on the dark #081522 canvas. Node label text is dark for contrast on
+      // the bright neon fills; edge label chips use the dark surface.
+      const common = { 'text-valign':'center','text-halign':'center','font-family':"Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" };
+      const chipBg = '#0b1a29';
       return [
-        { selector: 'node[nodeType="origin"]', style: { ...common, shape:'round-rectangle','background-color':'#14b8a6',label:'data(label)',color:'#fff','font-size':'11px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':0 }},
-        { selector: 'node[nodeType="goal"]', style: { ...common, shape:'round-rectangle','background-color':'#f43f5e',label:'data(label)',color:'#fff','font-size':'11px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':0 }},
-        { selector: 'node[nodeType="fact"]', style: { ...common, shape:'round-rectangle','background-color':'#6366f1',label:'data(label)',color:'#fff','font-size':'10px','font-weight':'bold','text-wrap':'wrap','text-max-width':'260px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':0 }},
-        { selector: 'node[nodeType="in_progress"]', style: { ...common, shape:'ellipse','background-color':'#f59e0b','background-opacity':0.8,label:'?',color:'#fff','font-size':'11px','font-weight':'bold',width:22,height:22,'border-width':2,'border-color':'#d97706' }},
-        { selector: 'node[nodeType="unclaimed"]', style: { ...common, shape:'ellipse','background-color':'#cbd5e1','background-opacity':0.5,label:'?',color:'#94a3b8','font-size':'11px','font-weight':'bold',width:20,height:20,'border-width':1.5,'border-color':'#94a3b8','border-style':'dashed' }},
-        { selector: 'node[nodeType="bootstrap_pending"]', style: { ...common, shape:'round-rectangle','background-color':'#fff7ed','background-opacity':0.96,label:'data(label)',color:'#c2410c','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#fdba74','border-style':'dashed','text-wrap':'wrap','text-max-width':'70px' }},
-        { selector: 'node[nodeType="bootstrap_running"]', style: { ...common, shape:'round-rectangle','background-color':'#fb923c','background-opacity':0.96,label:'data(label)',color:'#fff7ed','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':2,'border-color':'#ea580c','text-wrap':'wrap','text-max-width':'70px' }},
+        { selector: 'node[nodeType="origin"]', style: { ...common, shape:'round-rectangle','background-color':'#19d8ff',label:'data(label)',color:'#031018','font-size':'11px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#7fe3ff','border-opacity':0.55 }},
+        { selector: 'node[nodeType="goal"]', style: { ...common, shape:'round-rectangle','background-color':'#ffb451',label:'data(label)',color:'#241703','font-size':'11px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#ffd39a','border-opacity':0.55 }},
+        { selector: 'node[nodeType="fact"]', style: { ...common, shape:'round-rectangle','background-color':'#4df06d',label:'data(label)',color:'#03130a','font-size':'10px','font-weight':'bold','text-wrap':'wrap','text-max-width':'260px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#93f8ab','border-opacity':0.5 }},
+        { selector: 'node[nodeType="in_progress"]', style: { ...common, shape:'ellipse','background-color':'#8d6bff','background-opacity':0.95,label:'?',color:'#0e0a1c','font-size':'11px','font-weight':'bold',width:22,height:22,'border-width':2,'border-color':'#b6a2ff' }},
+        { selector: 'node[nodeType="unclaimed"]', style: { ...common, shape:'ellipse','background-color':'#1e3346','background-opacity':0.9,label:'?',color:'#8fa3b5','font-size':'11px','font-weight':'bold',width:20,height:20,'border-width':1.5,'border-color':'#5d7286','border-style':'dashed' }},
+        { selector: 'node[nodeType="bootstrap_pending"]', style: { ...common, shape:'round-rectangle','background-color':'#241305','background-opacity':0.96,label:'data(label)',color:'#ffb451','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#f97316','border-style':'dashed','text-wrap':'wrap','text-max-width':'70px' }},
+        { selector: 'node[nodeType="bootstrap_running"]', style: { ...common, shape:'round-rectangle','background-color':'#fb923c','background-opacity':0.98,label:'data(label)',color:'#241305','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':2,'border-color':'#ffc78f','text-wrap':'wrap','text-max-width':'70px' }},
 
-        { selector: 'edge[status="concluded"]', style: { width:2,'line-color':'#6ee7b7','target-arrow-color':'#6ee7b7','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#94a3b8','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'120px','text-wrap':'wrap','text-background-color':'#f8fafc','text-background-opacity':0.85,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.9 }},
-        { selector: 'edge[status="in_progress"]', style: { width:2,'line-color':'#fbbf24','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#fbbf24','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#b45309','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'120px','text-wrap':'wrap','text-background-color':'#fffbeb','text-background-opacity':0.85,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.9 }},
-        { selector: 'edge[status="unclaimed"]', style: { width:1.5,'line-color':'#cbd5e1','line-style':'dashed','line-dash-pattern':[5,5],'target-arrow-color':'#cbd5e1','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#94a3b8','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'80px','text-wrap':'ellipsis','text-background-color':'#f8fafc','text-background-opacity':0.85,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.7 }},
-        { selector: 'edge[status="bootstrap_pending"]', style: { width:2,'line-color':'#fdba74','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#fdba74','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#c2410c','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':'#fff7ed','text-background-opacity':0.92,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.85 }},
-        { selector: 'edge[status="bootstrap_running"]', style: { width:2.5,'line-color':'#fb923c','line-style':'dashed','line-dash-pattern':[10,4],'line-dash-offset':0,'target-arrow-color':'#fb923c','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#c2410c','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':'#fff7ed','text-background-opacity':0.92,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.95 }},
-        { selector: 'edge[edgeType="bootstrap_scope"]', style: { label:'',width:1.8,'curve-style':'bezier','line-style':'dotted','line-dash-pattern':[2,5],'target-arrow-shape':'triangle-backcurve','arrow-scale':0.75,'target-distance-from-node':2 }},
+        { selector: 'edge[status="concluded"]', style: { width:2.2,'line-color':'#2aa757','target-arrow-color':'#4df06d','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#a3b6c8','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'120px','text-wrap':'wrap','text-background-color':chipBg,'text-background-opacity':0.92,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.9 }},
+        { selector: 'edge[status="in_progress"]', style: { width:2,'line-color':'#8d6bff','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#a487ff','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#cabaff','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'120px','text-wrap':'wrap','text-background-color':chipBg,'text-background-opacity':0.9,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.9 }},
+        { selector: 'edge[status="unclaimed"]', style: { width:1.5,'line-color':'#3a4d61','line-style':'dashed','line-dash-pattern':[5,5],'target-arrow-color':'#5d7286','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#8fa3b5','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'80px','text-wrap':'ellipsis','text-background-color':chipBg,'text-background-opacity':0.88,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.7 }},
+        { selector: 'edge[status="bootstrap_pending"]', style: { width:2,'line-color':'#c2601f','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#fb923c','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#ffb451','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':chipBg,'text-background-opacity':0.92,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.85 }},
+        { selector: 'edge[status="bootstrap_running"]', style: { width:2.5,'line-color':'#fb923c','line-style':'dashed','line-dash-pattern':[10,4],'line-dash-offset':0,'target-arrow-color':'#ffc78f','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'7px',color:'#ffb451','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':chipBg,'text-background-opacity':0.92,'text-background-padding':'2px','text-events':'yes','arrow-scale':0.95 }},
+        { selector: 'edge[edgeType="bootstrap_scope"]', style: { label:'',width:1.8,'curve-style':'bezier','line-style':'dotted','line-dash-pattern':[2,5],'line-color':'#5d7286','target-arrow-color':'#5d7286','target-arrow-shape':'triangle-backcurve','arrow-scale':0.75,'target-distance-from-node':2 }},
+        { selector: 'edge[edgeType="joint"]', style: { 'line-color':'#19d8ff','target-arrow-color':'#19d8ff','line-style':'solid','source-arrow-shape':'circle','source-arrow-color':'#19d8ff','source-arrow-fill':'hollow','source-arrow-scale':0.6 }},
 
         { selector: '.highlight', style: { 'z-index':999 }},
         { selector: 'edge.highlight', style: { 'z-index':999 }},
-        { selector: 'node.focus', style: { 'border-width':3,'border-color':'#312e81','border-opacity':0.95,'z-index':1000 }},
-        { selector: 'edge.focus', style: { 'z-index':1000,'overlay-color':'#93c5fd','overlay-opacity':0.22,'overlay-padding':5 }},
-        { selector: 'node.selected-fact', style: { 'border-width':0,'underlay-color':'#93c5fd','underlay-padding':8,'underlay-opacity':0.28,'z-index':1001 }},
+        { selector: 'node.focus', style: { 'border-width':3,'border-color':'#19d8ff','border-opacity':0.95,'z-index':1000 }},
+        { selector: 'edge.focus', style: { 'z-index':1000,'overlay-color':'#19d8ff','overlay-opacity':0.22,'overlay-padding':5 }},
+        { selector: 'node.selected-fact', style: { 'border-width':0,'underlay-color':'#19d8ff','underlay-padding':8,'underlay-opacity':0.32,'z-index':1001 }},
         { selector: '.faded', style: { opacity:0.5 }},
         { selector: '.fresh', style: { opacity:0 }},
       ];
@@ -2647,8 +2857,10 @@ function frank1q22App() {
     summarizeFactLabel(fact) {
       if (fact.id === 'origin') return '入口';
       if (fact.id === 'goal') return '目标';
+      const status = this.factFlagStatus(fact);
       const flag = this.extractFlag(fact.description);
-      if (flag) return `已验证 Flag\n${flag}`;
+      if (status === 'verified') return `已验证 Flag\n${flag}`;
+      if (status === 'suspected') return `疑似 Flag\n${flag}`;
       const normalized = this.readableFactDescription(fact).replace(/\s+/g, ' ').trim();
       const chars = Array.from(normalized);
       if (chars.length <= 64) return normalized || fact.id;
@@ -3089,25 +3301,61 @@ function frank1q22App() {
       return match ? match[0] : '';
     },
 
+    // A flag string appearing in a description is only trustworthy when the
+    // fact vouches for it (verified === true, or the graph typed it as a
+    // flag). A rejected/fake flag quoted in prose — e.g. the reopen note
+    // "flag{fake} was wrong, keep looking" — must never be surfaced as the
+    // verified result.
+    verifiedFlagForFact(fact) {
+      if (!fact) return '';
+      const flag = this.extractFlag(fact.description);
+      if (!flag) return '';
+      return (fact.verified === true || fact.type === 'flag') ? flag : '';
+    },
+
+    // 'verified' | 'suspected' | 'none'. Drives how confidently a flag is
+    // presented so an unverified match is clearly labelled as a candidate.
+    factFlagStatus(fact) {
+      if (!fact) return 'none';
+      const flag = this.extractFlag(fact.description);
+      if (!flag) return 'none';
+      return (fact.verified === true || fact.type === 'flag') ? 'verified' : 'suspected';
+    },
+
     completionIntentRecord() {
       return this.project?.intents.find(intent => intent.to === 'goal') || null;
     },
 
-    completionFactRecord() {
-      if (!this.project) return null;
+    // All evidence facts a completion aggregates. complete() accepts multiple
+    // source facts (the hyperedge semantics), so the card must not silently
+    // drop all but one.
+    completionFactRecords() {
       const completionIntent = this.completionIntentRecord();
-      if (completionIntent) {
-        for (const fid of completionIntent.from || []) {
-          const fact = this.getFactRecord(fid);
-          if (fact && fact.id !== 'origin' && fact.id !== 'goal') return fact;
-        }
-      }
-      const facts = this.project.facts.filter(fact => fact.id !== 'origin' && fact.id !== 'goal');
-      return facts[facts.length - 1] || null;
+      if (!this.project || !completionIntent) return [];
+      return (completionIntent.from || [])
+        .map(fid => this.getFactRecord(fid))
+        .filter(fact => fact && fact.id !== 'origin' && fact.id !== 'goal');
+    },
+
+    completionFactRecord() {
+      // Only meaningful once a completion intent exists (project completed).
+      // The old fallback of "last fact in the array" showed a bogus completion
+      // card for still-running projects and assumed array order == causality.
+      const records = this.completionFactRecords();
+      if (records.length === 0) return null;
+      // Prefer a fact the graph actually vouches for as the headline.
+      return records.find(fact => fact.verified === true || fact.type === 'flag') || records[0];
     },
 
     completionFlag() {
-      return this.extractFlag(this.completionFactRecord()?.description || '');
+      return this.verifiedFlagForFact(this.completionFactRecord());
+    },
+
+    // Suspected (unverified) flag on the completion fact, used only to label
+    // the completion card headline as a candidate rather than a proven flag.
+    completionSuspectedFlag() {
+      const fact = this.completionFactRecord();
+      return this.factFlagStatus(fact) === 'suspected' ? this.extractFlag(fact.description) : '';
     },
 
     readableGoalDescription(description) {
@@ -3124,25 +3372,16 @@ function frank1q22App() {
       if (fact.id === 'goal') return this.readableGoalDescription(raw);
       if (fact.id === 'origin') return raw;
 
-      const flag = this.extractFlag(raw);
+      const flag = this.verifiedFlagForFact(fact);
+      // Only normalize the stable, structural labels emitted by the worker
+      // result contract. Free-text prose is shown verbatim: the previous
+      // word-by-word English->Chinese swaps (POP chain / PHP 7.3 / because /
+      // then / command ...) were overfit to a handful of past challenges and
+      // produced half-translated Chinglish for any other wording.
       let text = raw
         .replace(/^Verified flag:\s*/i, '已验证 Flag：')
         .replace(/\bEvidence:\s*/gi, '证据：')
-        .replace(/\bArtifacts:\s*/gi, '产物：')
-        .replace(/\bFirst,\s*/gi, '首先，')
-        .replace(/\bPOST deserialization POP chain reached\b/gi, 'POST 反序列化 POP 链触发')
-        .replace(/\bby using\b/gi, '使用')
-        .replace(/\bwhich satisfies the PHP 7\.3 loose check\b/gi, '满足 PHP 7.3 弱比较')
-        .replace(/\bbecause\b/gi, '因为')
-        .replace(/\ba payload with command\b/gi, '使用命令 payload')
-        .replace(/\bthen a blacklist-safe command\b/gi, '随后使用绕过黑名单的命令')
-        .replace(/\bconfirmed\b/gi, '确认')
-        .replace(/\bexists\b/gi, '存在')
-        .replace(/\breturned the flag\b/gi, '返回了 flag')
-        .replace(/\bblacklist-safe command\b/gi, '绕过黑名单的命令')
-        .replace(/\bthen\b/gi, '随后')
-        .replace(/\bpayload\b/gi, 'payload')
-        .replace(/\bcommand\b/gi, '命令');
+        .replace(/\bArtifacts:\s*/gi, '产物：');
       if (flag && !/^已验证 Flag/.test(text)) {
         text = `已验证 Flag：${flag}\n\n${text}`;
       }
@@ -3153,12 +3392,11 @@ function frank1q22App() {
       if (!intent) return '';
       const raw = String(intent.description ?? '').trim();
       if (this.isBootstrapIntent(intent) || raw === 'bootstrap') return '初始分析';
+      if (raw === 'external_feedback') return '外部反馈：先前完成被打回，继续探索';
+      // Normalize only the fixed completion phrase prefix; the rest is shown
+      // verbatim rather than swapped word-by-word (that was overfit Chinglish).
       if (/^Goal is satisfied because/i.test(raw)) {
-        return raw
-          .replace(/^Goal is satisfied because\s*/i, '目标已满足：')
-          .replace(/\bthe exact server response containing\b/gi, '服务端响应中包含')
-          .replace(/\bthe verified fact\b/gi, '已验证事实')
-          .replace(/\bflag\b/gi, 'flag');
+        return raw.replace(/^Goal is satisfied because\s*/i, '目标已满足：');
       }
       return raw;
     },
@@ -3262,7 +3500,11 @@ function frank1q22App() {
           events.push({
             id: `intent-running-${intent.id}`,
             type: 'intent_running',
-            timestamp: intent.last_heartbeat_at || intent.created_at,
+            // Anchor to created_at, not last_heartbeat_at: heartbeats advance
+            // every few seconds, so keying the event on them made a running
+            // intent's position jump around the timeline on every poll. The
+            // live elapsed/heartbeat values stay in meta below.
+            timestamp: intent.created_at,
             actor: intent.worker,
             title: this.isBootstrapIntent(intent) ? '初始分析正在执行' : `${this.readableIntentDescription(intent)} 正在执行`,
             meta: [
@@ -3300,13 +3542,16 @@ function frank1q22App() {
         }
 
         const fact = this.getFactRecord(intent.to);
+        const isFeedback = this.isExternalFeedbackIntent(intent);
         events.push({
           id: `intent-concluded-${intent.id}`,
-          type: 'intent_concluded',
+          type: isFeedback ? 'external_feedback' : 'intent_concluded',
           timestamp: intent.concluded_at,
           actor: intent.worker || intent.creator,
           title: fact ? this.readableFactDescription(fact) : this.readableIntentDescription(intent),
-          meta: [intent.id, `产出 ${intent.to}`, `来源 ${intent.from.join(', ')}`],
+          meta: isFeedback
+            ? [intent.id, '先前完成被打回', `产出 ${intent.to}`, `来源 ${intent.from.join(', ')}`]
+            : [intent.id, `产出 ${intent.to}`, `来源 ${intent.from.join(', ')}`],
           targetType: 'fact',
           targetId: intent.to,
           order: order++,
@@ -3361,7 +3606,7 @@ function frank1q22App() {
       }
 
       for (const event of bucket) {
-        if ((event.type === 'intent_concluded' || event.type === 'project_completed') && event.intentId) {
+        if (['intent_concluded', 'external_feedback', 'project_completed'].includes(event.type) && event.intentId) {
           addDependency(declareEventIdByIntent.get(event.intentId), event.id);
         }
 
@@ -3404,6 +3649,7 @@ function frank1q22App() {
         intent_declared: '意图',
         intent_running: '执行',
         intent_concluded: '结论',
+        external_feedback: '打回',
         project_completed: '完成',
       };
       return labels[entry.type] || '事件';
@@ -3417,6 +3663,7 @@ function frank1q22App() {
         intent_declared: 'bg-violet-50 text-violet-700',
         intent_running: 'bg-amber-50 text-amber-700',
         intent_concluded: 'bg-teal-50 text-teal-700',
+        external_feedback: 'bg-orange-50 text-orange-700',
         project_completed: 'bg-rose-50 text-rose-700',
       };
       return classes[entry.type] || 'bg-slate-100 text-slate-600';
@@ -3438,6 +3685,7 @@ function frank1q22App() {
         intent_declared: 'bg-violet-400',
         intent_running: 'bg-amber-400',
         intent_concluded: 'bg-teal-400',
+        external_feedback: 'bg-orange-400',
         project_completed: 'bg-rose-400',
       };
       return classes[entry.type] || 'bg-slate-300';

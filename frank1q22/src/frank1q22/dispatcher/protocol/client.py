@@ -1,8 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 import logging
+import os
 import threading
 
 from pydantic import TypeAdapter
@@ -33,9 +34,13 @@ class ApiResult:
 
 
 class CairnClient:
-    def __init__(self, base_url: str, timeout: float = 10.0):
+    def __init__(self, base_url: str, timeout: float = 10.0, token: str | None = None):
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        # Sent as a Bearer header so the dispatcher can reach a server that has
+        # FRANK1Q22_API_TOKEN configured. Defaults to the same env var, so a
+        # single setting covers both sides; empty means no auth (unchanged).
+        self._token = (token if token is not None else os.environ.get("FRANK1Q22_API_TOKEN", "")).strip()
         self._summary_adapter = TypeAdapter(list[ProjectSummary])
         self._local = threading.local()
         self._sessions: dict[int, requests.Session] = {}
@@ -114,11 +119,28 @@ class CairnClient:
             json={"content": content, "creator": creator},
         )
 
-    def conclude(self, project_id: str, intent_id: str, worker: str, description: str) -> ApiResult:
+    def conclude(
+        self,
+        project_id: str,
+        intent_id: str,
+        worker: str,
+        description: str,
+        *,
+        fact_type: str | None = None,
+        artifacts: list[str] | None = None,
+        verified: bool = False,
+    ) -> ApiResult:
+        payload: dict[str, Any] = {"worker": worker, "description": description}
+        if fact_type:
+            payload["type"] = fact_type
+        if artifacts:
+            payload["artifacts"] = artifacts
+        if verified:
+            payload["verified"] = True
         return self._request_json(
             "POST",
             f"/projects/{project_id}/intents/{intent_id}/conclude",
-            json={"worker": worker, "description": description},
+            json=payload,
         )
 
     def complete(self, project_id: str, from_ids: list[str], description: str, worker: str) -> ApiResult:
@@ -163,6 +185,8 @@ class CairnClient:
         adapter = HTTPAdapter(pool_connections=64, pool_maxsize=64, pool_block=False)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
+        if self._token:
+            session.headers["Authorization"] = f"Bearer {self._token}"
         self._local.session = session
         with self._sessions_lock:
             self._sessions[threading.get_ident()] = session

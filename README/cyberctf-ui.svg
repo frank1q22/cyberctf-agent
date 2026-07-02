@@ -1,0 +1,45 @@
+<svg width="1600" height="900" viewBox="0 0 1600 900" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CyberCTF Agent graph UI preview">
+  <defs>
+    <linearGradient id="shell" x1="0" x2="1600" y1="0" y2="900" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FBFF"/>
+      <stop offset="1" stop-color="#E9F3FF"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#07101D" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="900" fill="#06101A"/>
+  <rect x="70" y="70" width="1460" height="760" rx="32" fill="url(#shell)" filter="url(#shadow)"/>
+  <rect x="70" y="70" width="1460" height="72" rx="32" fill="#0B1220"/>
+  <text x="104" y="116" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="900">CyberCTF Agent</text>
+  <rect x="1220" y="92" width="126" height="28" rx="14" fill="#14263A"/>
+  <text x="1242" y="113" fill="#67E8F9" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="800">6 FACTS</text>
+  <rect x="1362" y="92" width="126" height="28" rx="14" fill="#172A21"/>
+  <text x="1382" y="113" fill="#86EFAC" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="800">5 INTENTS</text>
+  <rect x="110" y="178" width="1010" height="660" rx="24" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="1150" y="178" width="360" height="660" rx="24" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="1200" y="236" fill="#46566E" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="900">Detail</text>
+  <rect x="1200" y="274" width="260" height="36" rx="18" fill="#EEF2FF"/>
+  <text x="1222" y="299" fill="#4F46E5" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="900">f004 FACT</text>
+  <text x="1200" y="354" fill="#334155" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="700">Intent i004 explored:</text>
+  <text x="1200" y="394" fill="#334155" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600">template parser boundary</text>
+  <text x="1200" y="434" fill="#334155" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600">confirmed with evidence.</text>
+  <text x="1200" y="520" fill="#8D6BFF" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="900">PRODUCED BY</text>
+  <text x="1200" y="560" fill="#64748B" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">worker.cyberctf</text>
+  <path d="M310 320L550 260L770 392L628 565L455 506" stroke="#19D8FF" stroke-width="5" stroke-linecap="round"/>
+  <path d="M550 260L455 506L628 565" stroke="#4DF06D" stroke-width="5" stroke-linecap="round"/>
+  <g font-family="Segoe UI, Arial, sans-serif" font-weight="900" text-anchor="middle">
+    <rect x="220" y="278" width="180" height="84" rx="18" fill="#0EA5E9"/>
+    <text x="310" y="330" fill="#FFFFFF" font-size="25">Origin</text>
+    <rect x="460" y="218" width="200" height="92" rx="18" fill="#22C55E"/>
+    <text x="560" y="273" fill="#FFFFFF" font-size="25">Fact</text>
+    <rect x="690" y="348" width="210" height="96" rx="18" fill="#8D6BFF"/>
+    <text x="795" y="406" fill="#FFFFFF" font-size="25">Intent</text>
+    <rect x="360" y="462" width="220" height="96" rx="18" fill="#6366F1"/>
+    <text x="470" y="520" fill="#FFFFFF" font-size="25">Evidence</text>
+    <rect x="535" y="525" width="210" height="96" rx="18" fill="#FFB451"/>
+    <text x="640" y="583" fill="#1F2937" font-size="25">Goal</text>
+  </g>
+  <rect x="150" y="720" width="960" height="54" rx="27" fill="#EEF2FF"/>
+  <text x="186" y="755" fill="#334155" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">Every step is traceable: Fact -> Intent -> Hint -> verified result.</text>
+</svg>

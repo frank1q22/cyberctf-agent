@@ -1,6 +1,7 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -104,6 +105,60 @@ def run_healthcheck(
     return HealthcheckRun(result=result, duration_ms=duration_ms)
 
 
+RESULT_FILE_ROOT = "/tmp/frank1q22-results"
+RESULT_FILE_ENV = "FRANK1Q22_RESULT_FILE"
+INTENT_WORKSPACE_ROOT = "/tmp/frank1q22-workspace"
+INTENT_DIR_ENV = "FRANK1Q22_INTENT_DIR"
+
+_SAFE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def intent_workspace_dir(intent_id: str) -> str:
+    """Return a stable per-intent scratch directory inside the worker.
+
+    Concurrent explore tasks share one project container; giving each intent its
+    own directory keeps their artifacts (scripts, payloads, dumps referenced by
+    the typed ``artifacts`` fact field) from colliding.
+    """
+    safe = _SAFE_SEGMENT_RE.sub("-", intent_id).strip("-") or "intent"
+    return f"{INTENT_WORKSPACE_ROOT}/intent-{safe}"
+
+
+def allocate_result_file(phase: str) -> str:
+    """Return a unique in-worker path the model may write its final JSON to.
+
+    Uniqueness per task avoids reading a stale result left by a prior task in a
+    reused container.
+    """
+    return f"{RESULT_FILE_ROOT}/{phase}-{uuid.uuid4().hex[:12]}/result.json"
+
+
+def read_result_file(
+    container_manager: ContainerManager,
+    container_name: str,
+    result_file: str | None,
+) -> str | None:
+    """Return the contract JSON the worker wrote to ``result_file``, if any.
+
+    Workers emit verbose logs to stdout, which makes JSON extraction brittle.
+    When the worker writes its final answer to ``result_file`` we read that exact
+    file and use it directly (it already is the contract object, so no driver
+    stdout extraction is needed). Returns ``None`` when the file is missing or
+    empty so callers transparently fall back to stdout parsing.
+    """
+    if not result_file:
+        return None
+    try:
+        content = container_manager.read_text_file(container_name, result_file)
+    except Exception as exc:  # pragma: no cover - defensive
+        LOG.debug("result file read errored container=%s path=%s error=%s", container_name, result_file, exc)
+        return None
+    if content and content.strip():
+        LOG.debug("using result file output container=%s path=%s", container_name, result_file)
+        return content
+    return None
+
+
 def run_worker_process(
     container_manager: ContainerManager,
     container_name: str,
@@ -114,6 +169,7 @@ def run_worker_process(
     timeout_seconds: int,
     lease: HeartbeatLease | None = None,
     cancellation: TaskCancellation | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> ProcessResult:
     LOG.info(
         "starting container exec container=%s worker=%s phase=%s timeout=%ss",
@@ -122,9 +178,12 @@ def run_worker_process(
         phase,
         timeout_seconds,
     )
+    env = dict(worker.env)
+    if extra_env:
+        env.update(extra_env)
     process = container_manager.build_exec_process(
         container_name,
-        dict(worker.env),
+        env,
         argv,
         timeout_seconds=timeout_seconds,
     )
@@ -186,6 +245,9 @@ def write_conclude_result(
     source: str,
     phase_ms: int,
     total_ms: int | None = None,
+    fact_type: str | None = None,
+    artifacts: list[str] | None = None,
+    verified: bool = False,
 ) -> str:
     return write_conclude_result_with_fact_id(
         client,
@@ -196,6 +258,9 @@ def write_conclude_result(
         source=source,
         phase_ms=phase_ms,
         total_ms=total_ms,
+        fact_type=fact_type,
+        artifacts=artifacts,
+        verified=verified,
     ).status
 
 
@@ -209,8 +274,19 @@ def write_conclude_result_with_fact_id(
     source: str,
     phase_ms: int,
     total_ms: int | None = None,
+    fact_type: str | None = None,
+    artifacts: list[str] | None = None,
+    verified: bool = False,
 ) -> ConcludeWriteResult:
-    response = client.conclude(project_id, intent_id, worker_name, description)
+    response = client.conclude(
+        project_id,
+        intent_id,
+        worker_name,
+        description,
+        fact_type=fact_type,
+        artifacts=artifacts,
+        verified=verified,
+    )
     if response.ok:
         fact_id: str | None = None
         if isinstance(response.data, dict):

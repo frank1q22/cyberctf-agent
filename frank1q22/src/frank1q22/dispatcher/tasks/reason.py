@@ -1,10 +1,15 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
 import time
+import uuid
 
 from frank1q22.dispatcher.config import DispatchConfig, WorkerConfig
-from frank1q22.dispatcher.contracts import parse_json_output, validate_reason_payload
+from frank1q22.dispatcher.contracts import (
+    extract_reason_plan,
+    parse_json_output,
+    validate_reason_payload,
+)
 from frank1q22.dispatcher.prompting import (
     format_fact_ids,
     format_open_intents,
@@ -16,10 +21,13 @@ from frank1q22.dispatcher.runtime.cancellation import TaskCancellation
 from frank1q22.dispatcher.runtime.containers import ContainerManager
 from frank1q22.dispatcher.runtime.heartbeat import HeartbeatLease
 from frank1q22.dispatcher.tasks.common import (
+    RESULT_FILE_ENV,
+    allocate_result_file,
     best_effort_release_reason,
     cancel_reason,
     did_timeout,
     preview,
+    read_result_file,
     run_healthcheck,
     run_worker_process,
     write_graph_snapshot_reference,
@@ -28,6 +36,31 @@ from frank1q22.dispatcher.workers.registry import get_driver
 from frank1q22.server.models import ProjectDetail
 
 LOG = logging.getLogger(__name__)
+
+PLAN_MARKER = "[plan:v1]"
+PLAN_CREATOR = "dispatcher.planner"
+
+
+def _persist_reason_plan(client: CairnClient, project: ProjectDetail, plan: str, worker_name: str) -> None:
+    """Persist the planner's plan as a marker hint, only when it changed.
+
+    Hints are append-only, so we avoid spamming the graph by skipping the write
+    when the latest plan hint already matches the new plan.
+    """
+    content = f"{PLAN_MARKER} {plan}"
+    for hint in project.hints:
+        if hint.content == content:
+            return
+    response = client.create_hint(project.project.id, content, PLAN_CREATOR)
+    if response.ok:
+        LOG.info("persisted reason plan project=%s worker=%s", project.project.id, worker_name)
+    elif response.status_code not in (403, 409):
+        LOG.warning(
+            "reason plan persist failed project=%s worker=%s status=%s",
+            project.project.id,
+            worker_name,
+            response.status_code,
+        )
 
 
 def run_reason_task(
@@ -41,11 +74,13 @@ def run_reason_task(
 ) -> str:
     driver = get_driver(worker.type)
     task_started = time.perf_counter()
+    task_id = uuid.uuid4().hex[:12]
+    container_name: str | None = None
     healthcheck_timeout = config.runtime.healthcheck_timeout
     lease = HeartbeatLease.for_reason(client, project.project.id, worker.name, config.runtime.interval)
     lease.start()
     try:
-        container_name = container_manager.ensure_running(project.project.id)
+        container_name = container_manager.acquire_container(project.project.id, task_id)
 
         LOG.info(
             "starting container exec project=%s worker=%s phase=reason_healthcheck timeout=%ss",
@@ -125,6 +160,7 @@ def run_reason_task(
 
         session = driver.prepare_session()
         command = driver.build_execute(worker, prompt, session)
+        result_file = allocate_result_file("reason_execute")
         execute_started = time.perf_counter()
         result = run_worker_process(
             container_manager,
@@ -135,6 +171,7 @@ def run_reason_task(
             timeout_seconds=config.tasks.reason.timeout,
             lease=lease,
             cancellation=cancellation,
+            extra_env={RESULT_FILE_ENV: result_file},
         )
         execute_ms = int((time.perf_counter() - execute_started) * 1000)
         total_ms = int((time.perf_counter() - task_started) * 1000)
@@ -182,7 +219,9 @@ def run_reason_task(
             )
             return "failed"
         try:
-            model_output = driver.extract_response_text(result.stdout, result.stderr)
+            model_output = read_result_file(container_manager, container_name, result_file)
+            if model_output is None:
+                model_output = driver.extract_response_text(result.stdout, result.stderr)
             payload = parse_json_output(model_output)
             kind, data = validate_reason_payload(
                 payload, open_intents_empty=not open_intents, max_intents=config.tasks.reason.max_intents,
@@ -209,6 +248,10 @@ def run_reason_task(
                 preview(result.stdout),
             )
             return "rejected"
+        if config.runtime.reason_plan_persist:
+            plan = extract_reason_plan(payload)
+            if plan:
+                _persist_reason_plan(client, project, plan, worker.name)
         if kind == "complete":
             response = client.complete(project.project.id, data["from"], data["description"], worker.name)
             if response.status_code == 403:
@@ -290,3 +333,5 @@ def run_reason_task(
     finally:
         lease.stop()
         best_effort_release_reason(client, project.project.id, worker.name)
+        if container_name is not None:
+            container_manager.release_container(container_name)

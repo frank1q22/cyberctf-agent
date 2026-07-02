@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from typing import Literal
 
@@ -10,9 +10,15 @@ class Settings(BaseModel):
     reason_timeout: int = Field(ge=5)
 
 
+FactType = Literal["credential", "endpoint", "service", "file", "flag", "anomaly", "note"]
+
+
 class Fact(BaseModel):
     id: str
     description: str
+    type: str | None = None
+    artifacts: list[str] = Field(default_factory=list)
+    verified: bool = False
 
 
 class Intent(BaseModel):
@@ -165,6 +171,9 @@ class ReasonClaimRequest(BaseModel):
 class ConcludeRequest(BaseModel):
     worker: str
     description: str
+    type: str | None = None
+    artifacts: list[str] = Field(default_factory=list)
+    verified: bool = False
 
     @field_validator("worker", "description")
     @classmethod
@@ -173,6 +182,19 @@ class ConcludeRequest(BaseModel):
         if not text:
             raise ValueError("must not be empty")
         return text
+
+    @field_validator("type")
+    @classmethod
+    def validate_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip().lower()
+        return text or None
+
+    @field_validator("artifacts")
+    @classmethod
+    def validate_artifacts(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
 class CompleteRequest(BaseModel):

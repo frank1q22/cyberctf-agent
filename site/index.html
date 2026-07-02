@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CyberCTF Agent · 把每一次解题收敛成一张可审计的事实图</title>
+<meta name="description" content="CyberCTF Agent 是一个开源的授权 CTF 自动求解 agent。它把 LLM 的解题过程建模为有因果关系的有向图——模型只负责读图、决策、产出新事实，图的一致性由独立的 server 维护。每一步（含失败）都是图上可追溯的节点。">
+<meta name="author" content="frank1q22">
+<meta name="theme-color" content="#06101a">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="CyberCTF Agent — 图驱动的 CTF 求解 agent">
+<meta property="og:description" content="把解题过程建模成一张可审计的事实图：Fact / Intent / Hint，隔离容器 worker，确定性 Web 预检。">
+<meta property="og:site_name" content="CyberCTF Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CyberCTF Agent — 图驱动的 CTF 求解 agent">
+<meta name="twitter:description" content="把解题过程建模成一张可审计的事实图：Fact / Intent / Hint，隔离容器 worker，确定性 Web 预检。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cpath d='M23.2 29.98 42.3 21.05' stroke='%2319d8ff' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M23.2 34.02 42.3 42.95' stroke='%234df06d' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='18' cy='32' r='4.75' stroke='%2319d8ff' stroke-width='3.5'/%3E%3Ccircle cx='47' cy='18' r='4.75' stroke='%234df06d' stroke-width='3.5'/%3E%3Ccircle cx='47' cy='46' r='4.75' stroke='%238d6bff' stroke-width='3.5'/%3E%3C/svg%3E" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #06101a;
+    --bg-soft: #081522;
+    --surface: #0b1a29;
+    --surface-2: #0f2334;
+    --surface-3: #12293c;
+    --line: rgba(230, 251, 255, 0.09);
+    --line-strong: rgba(230, 251, 255, 0.18);
+    --fg: #eef6fb;
+    --fg-dim: #a3b6c8;
+    --fg-muted: #64798d;
+    --cyan: #19d8ff;
+    --cyan-soft: rgba(25, 216, 255, 0.12);
+    --fact: #4df06d;
+    --fact-soft: rgba(77, 240, 109, 0.12);
+    --intent: #8d6bff;
+    --intent-soft: rgba(141, 107, 255, 0.14);
+    --hint: #ffb451;
+    --hint-soft: rgba(255, 180, 81, 0.13);
+    --goal: #ffb451;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --radius-lg: 20px;
+    --font-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
+    --maxw: 1200px;
+    --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--fg);
+    line-height: 1.65;
+    font-size: 16px;
+    font-feature-settings: "cv05", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(1200px 620px at 78% -8%, rgba(25, 216, 255, 0.10), transparent 60%),
+      radial-gradient(1000px 560px at 8% 4%, rgba(141, 107, 255, 0.08), transparent 55%),
+      linear-gradient(rgba(230, 251, 255, 0.022) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(230, 251, 255, 0.022) 1px, transparent 1px);
+    background-size: auto, auto, 40px 40px, 40px 40px;
+    background-attachment: fixed;
+  }
+
+  a { color: inherit; text-decoration: none; }
+  ul { list-style: none; }
+  svg { display: block; }
+  ::selection { background: rgba(25, 216, 255, 0.24); color: #fff; }
+
+  :focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar { width: 11px; height: 11px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: #1c3247; border-radius: 99px; border: 3px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: #2a465f; }
+
+  .skip-link {
+    position: absolute; left: 16px; top: -60px;
+    background: var(--cyan); color: #04121b; padding: 10px 18px;
+    border-radius: var(--radius-sm); font-weight: 600; z-index: 200;
+    transition: top 0.2s var(--ease);
+  }
+  .skip-link:focus { top: 16px; }
+
+  .container { width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 0 28px; }
+
+  /* ---------- Header / Nav ---------- */
+  .site-header {
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: rgba(6, 16, 26, 0.72);
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.3s var(--ease), background 0.3s var(--ease);
+  }
+  .site-header.scrolled { border-bottom-color: var(--line); background: rgba(6, 16, 26, 0.88); }
+  .nav { display: flex; align-items: center; justify-content: space-between; height: 72px; }
+  .brand { display: flex; align-items: center; gap: 11px; font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; letter-spacing: -0.01em; }
+  .brand .mark { width: 30px; height: 30px; flex-shrink: 0; }
+  .brand b { font-weight: 600; }
+  .brand span { color: var(--fg-muted); font-weight: 400; }
+  .nav-links { display: flex; align-items: center; gap: 34px; }
+  .nav-links a {
+    font-size: 0.9rem; color: var(--fg-dim); font-weight: 450;
+    position: relative; padding: 6px 0; transition: color 0.2s var(--ease);
+  }
+  .nav-links a::after {
+    content: ""; position: absolute; left: 0; bottom: 0; height: 1.5px; width: 0;
+    background: var(--cyan); transition: width 0.28s var(--ease);
+  }
+  .nav-links a:hover { color: var(--fg); }
+  .nav-links a:hover::after, .nav-links a.active::after { width: 100%; }
+  .nav-links a.active { color: var(--fg); }
+  .nav-cta { display: flex; align-items: center; gap: 14px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 9px; justify-content: center;
+    font-family: var(--font-sans); font-weight: 550; font-size: 0.92rem;
+    padding: 11px 20px; border-radius: var(--radius-sm); cursor: pointer;
+    border: 1px solid transparent; transition: all 0.22s var(--ease); white-space: nowrap;
+  }
+  .btn svg { width: 17px; height: 17px; }
+  .btn-primary { background: var(--cyan); color: #04121b; box-shadow: 0 0 0 rgba(25, 216, 255, 0); }
+  .btn-primary:hover { background: #4fe4ff; box-shadow: 0 8px 30px -8px rgba(25, 216, 255, 0.55); transform: translateY(-1px); }
+  .btn-ghost { background: rgba(255, 255, 255, 0.02); color: var(--fg); border-color: var(--line-strong); }
+  .btn-ghost:hover { border-color: var(--cyan); background: var(--cyan-soft); color: #fff; }
+  .btn-sm { padding: 8px 15px; font-size: 0.85rem; }
+
+  .nav-toggle { display: none; background: none; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); width: 42px; height: 40px; cursor: pointer; color: var(--fg); align-items: center; justify-content: center; }
+  .nav-toggle svg { width: 20px; height: 20px; }
+
+  /* ---------- Shared section styles ---------- */
+  section { position: relative; }
+  .section-pad { padding: clamp(72px, 11vh, 128px) 0; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-family: var(--font-mono); font-size: 0.76rem; font-weight: 500;
+    letter-spacing: 0.22em; text-transform: uppercase; color: var(--cyan);
+    margin-bottom: 20px;
+  }
+  .kicker::before { content: ""; width: 26px; height: 1px; background: linear-gradient(90deg, var(--cyan), transparent); }
+  .kicker.mono-only::before { display: none; }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+  .h2 { font-size: clamp(1.85rem, 4vw, 3rem); }
+  .section-head { max-width: 720px; margin-bottom: 56px; }
+  .section-head .lead { color: var(--fg-dim); font-size: clamp(1rem, 1.4vw, 1.12rem); margin-top: 20px; line-height: 1.7; }
+  .idx {
+    font-family: var(--font-mono); font-size: 0.78rem; color: var(--fg-muted);
+    letter-spacing: 0.1em; font-weight: 500;
+  }
+
+  .divider { height: 1px; background: var(--line); border: none; }
+  .divider-glow { height: 1px; background: linear-gradient(90deg, transparent, var(--line-strong) 22%, var(--line-strong) 78%, transparent); border: none; }
+
+  /* ---------- Hero ---------- */
+  .hero { padding: clamp(56px, 9vh, 108px) 0 clamp(60px, 9vh, 104px); }
+  .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: clamp(40px, 5vw, 76px); align-items: center; }
+  .hero-badge {
+    display: inline-flex; align-items: center; gap: 10px; padding: 7px 15px 7px 12px;
+    border: 1px solid var(--line-strong); border-radius: 99px; font-size: 0.8rem;
+    color: var(--fg-dim); margin-bottom: 30px; background: rgba(255, 255, 255, 0.015);
+    font-family: var(--font-mono); letter-spacing: 0.04em;
+  }
+  .hero-badge .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--fact); box-shadow: 0 0 0 4px var(--fact-soft); animation: pulse 2.4s var(--ease) infinite; }
+  .hero h1 { font-size: clamp(2.5rem, 5.6vw, 4.1rem); font-weight: 600; margin-bottom: 26px; }
+  .hero h1 .accent { color: var(--cyan); }
+  .hero h1 .stroke {
+    color: transparent; -webkit-text-stroke: 1.2px var(--fg-dim);
+  }
+  .hero p.sub { font-size: clamp(1.02rem, 1.5vw, 1.18rem); color: var(--fg-dim); max-width: 560px; line-height: 1.72; margin-bottom: 38px; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 42px; }
+  .hero-meta { display: flex; flex-wrap: wrap; gap: 12px 26px; }
+  .hero-meta .item { display: flex; align-items: center; gap: 9px; font-size: 0.85rem; color: var(--fg-muted); font-family: var(--font-mono); }
+  .hero-meta .item i { width: 6px; height: 6px; border-radius: 2px; display: inline-block; }
+
+  /* Hero graph visual */
+  .hero-visual { position: relative; }
+  .graph-frame {
+    position: relative; border: 1px solid var(--line); border-radius: var(--radius-lg);
+    background:
+      radial-gradient(120% 120% at 70% 0%, rgba(25, 216, 255, 0.06), transparent 55%),
+      linear-gradient(180deg, var(--surface), var(--bg-soft));
+    padding: 22px; overflow: hidden;
+    box-shadow: 0 40px 80px -40px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  .graph-frame::before {
+    content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(230, 251, 255, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(230, 251, 255, 0.03) 1px, transparent 1px);
+    background-size: 26px 26px; pointer-events: none; opacity: 0.6;
+  }
+  .graph-frame .frame-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; position: relative; z-index: 2; }
+  .graph-frame .frame-top .label { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.15em; text-transform: uppercase; color: var(--fg-muted); }
+  .frame-chips { display: flex; gap: 8px; }
+  .frame-chips .chip { font-family: var(--font-mono); font-size: 0.68rem; padding: 3px 9px; border-radius: 99px; font-weight: 600; }
+  .chip.fact { color: var(--fact); background: var(--fact-soft); }
+  .chip.intent { color: var(--intent); background: var(--intent-soft); }
+  .hero-svg { width: 100%; height: auto; position: relative; z-index: 1; }
+  .edge { stroke-dasharray: 6 7; animation: flow 2.6s linear infinite; }
+  .node-pulse { transform-box: fill-box; transform-origin: center; animation: nodePulse 3s var(--ease) infinite; }
+  .node-pulse.d1 { animation-delay: 0.5s; }
+  .node-pulse.d2 { animation-delay: 1s; }
+  .node-pulse.d3 { animation-delay: 1.5s; }
+
+  @keyframes flow { to { stroke-dashoffset: -52; } }
+  @keyframes nodePulse { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; } }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 4px var(--fact-soft); } 50% { box-shadow: 0 0 0 7px rgba(77, 240, 109, 0.05); } }
+
+  /* ---------- Comparison ---------- */
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .compare-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 32px; position: relative; background: rgba(255, 255, 255, 0.01); }
+  .compare-card.legacy { opacity: 0.92; }
+  .compare-card.ours {
+    border-color: rgba(25, 216, 255, 0.28);
+    background: linear-gradient(180deg, rgba(25, 216, 255, 0.05), rgba(25, 216, 255, 0.008));
+  }
+  .compare-card .tag { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 22px; }
+  .compare-card.legacy .tag { color: var(--fg-muted); }
+  .compare-card.ours .tag { color: var(--cyan); }
+  .compare-card h3 { font-size: 1.32rem; margin-bottom: 22px; font-weight: 600; }
+  .compare-list li { display: flex; gap: 13px; padding: 11px 0; font-size: 0.95rem; color: var(--fg-dim); border-top: 1px solid var(--line); line-height: 1.55; }
+  .compare-list li:first-child { border-top: none; }
+  .compare-list .ic { flex-shrink: 0; margin-top: 3px; width: 17px; height: 17px; }
+  .legacy .ic { color: var(--fg-muted); }
+  .ours .ic { color: var(--fact); }
+
+  /* ---------- Model cards (Fact/Intent/Hint) ---------- */
+  .model-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .model-card {
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 30px 28px 32px;
+    position: relative; overflow: hidden; background: var(--surface);
+    transition: transform 0.32s var(--ease), border-color 0.32s var(--ease), box-shadow 0.32s var(--ease);
+  }
+  .model-card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--c); opacity: 0.85; }
+  .model-card::after {
+    content: ""; position: absolute; top: -60px; right: -60px; width: 160px; height: 160px;
+    background: radial-gradient(circle, var(--c), transparent 70%); opacity: 0.10; transition: opacity 0.32s var(--ease);
+  }
+  .model-card:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--c) 40%, var(--line-strong)); box-shadow: 0 24px 50px -30px rgba(0, 0, 0, 0.8); }
+  .model-card:hover::after { opacity: 0.2; }
+  .model-card .ico { width: 44px; height: 44px; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; margin-bottom: 22px; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+  .model-card .ico svg { width: 22px; height: 22px; }
+  .model-card .node-id { font-family: var(--font-mono); font-size: 0.72rem; color: var(--c); letter-spacing: 0.1em; margin-bottom: 8px; text-transform: uppercase; }
+  .model-card h3 { font-size: 1.3rem; margin-bottom: 14px; display: flex; align-items: baseline; gap: 10px; }
+  .model-card h3 small { font-family: var(--font-sans); font-weight: 400; font-size: 0.86rem; color: var(--fg-muted); letter-spacing: 0; }
+  .model-card p { color: var(--fg-dim); font-size: 0.94rem; line-height: 1.68; margin-bottom: 18px; }
+  .model-card .meta-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .model-card .meta-row .m { font-family: var(--font-mono); font-size: 0.7rem; color: var(--fg-muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+
+  /* ---------- Workflow ---------- */
+  .flow { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(36px, 5vw, 64px); align-items: start; }
+  .flow-steps { position: relative; }
+  .flow-steps::before { content: ""; position: absolute; left: 21px; top: 20px; bottom: 20px; width: 1px; background: linear-gradient(180deg, var(--cyan), var(--intent), var(--hint)); opacity: 0.4; }
+  .step { display: flex; gap: 22px; padding: 14px 0; position: relative; }
+  .step .num {
+    flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; color: var(--fg);
+    background: var(--surface-2); border: 1px solid var(--line-strong); position: relative; z-index: 2;
+  }
+  .step[data-c="cyan"] .num { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 45%, transparent); }
+  .step[data-c="intent"] .num { color: var(--intent); border-color: color-mix(in srgb, var(--intent) 45%, transparent); }
+  .step[data-c="fact"] .num { color: var(--fact); border-color: color-mix(in srgb, var(--fact) 45%, transparent); }
+  .step[data-c="hint"] .num { color: var(--hint); border-color: color-mix(in srgb, var(--hint) 45%, transparent); }
+  .step .body { padding-top: 3px; }
+  .step .body h4 { font-family: var(--font-display); font-size: 1.08rem; font-weight: 600; margin-bottom: 7px; }
+  .step .body h4 code { font-family: var(--font-mono); font-size: 0.82rem; color: var(--cyan); background: var(--cyan-soft); padding: 2px 7px; border-radius: 5px; font-weight: 500; }
+  .step .body p { color: var(--fg-dim); font-size: 0.92rem; line-height: 1.62; }
+  .flow-aside { border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; background: var(--surface); position: sticky; top: 96px; }
+  .flow-aside .tag { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--hint); margin-bottom: 16px; display: block; }
+  .flow-aside h3 { font-size: 1.22rem; margin-bottom: 14px; }
+  .flow-aside p { color: var(--fg-dim); font-size: 0.92rem; line-height: 1.68; margin-bottom: 18px; }
+  .signal-list li { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 0.8rem; color: var(--fg-dim); padding: 8px 0; border-top: 1px dashed var(--line); }
+  .signal-list li:first-child { border-top: none; }
+  .signal-list li span { color: var(--hint); }
+
+  /* ---------- Architecture ---------- */
+  .arch-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 18px; }
+  .arch-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; background: var(--surface); transition: border-color 0.3s var(--ease); }
+  .arch-card:hover { border-color: var(--line-strong); }
+  .arch-card .head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .arch-card .head .ic { width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; color: var(--c, var(--cyan)); background: color-mix(in srgb, var(--c, var(--cyan)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c, var(--cyan)) 26%, transparent); }
+  .arch-card .head .ic svg { width: 19px; height: 19px; }
+  .arch-card .head h3 { font-size: 1.06rem; }
+  .arch-card .head .role { font-family: var(--font-mono); font-size: 0.68rem; color: var(--fg-muted); letter-spacing: 0.08em; }
+  .arch-card p { color: var(--fg-dim); font-size: 0.9rem; line-height: 1.64; margin-bottom: 16px; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .pill { font-family: var(--font-mono); font-size: 0.7rem; color: var(--fg-dim); background: rgba(255, 255, 255, 0.025); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+  .col-7 { grid-column: span 7; }
+  .col-5 { grid-column: span 5; }
+  .col-4 { grid-column: span 4; }
+  .col-8 { grid-column: span 8; }
+  .col-12 { grid-column: span 12; }
+
+  /* ---------- Terminal ---------- */
+  .term-grid { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: clamp(36px, 5vw, 60px); align-items: center; }
+  .terminal { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; background: #040d15; box-shadow: 0 40px 90px -50px rgba(0, 0, 0, 0.9); }
+  .term-bar { display: flex; align-items: center; gap: 8px; padding: 13px 16px; background: linear-gradient(180deg, #0a1622, #081320); border-bottom: 1px solid var(--line); }
+  .term-bar .dots { display: flex; gap: 7px; }
+  .term-bar .dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .term-bar .dots i:nth-child(1) { background: #ff5f57; }
+  .term-bar .dots i:nth-child(2) { background: #febc2e; }
+  .term-bar .dots i:nth-child(3) { background: #28c840; }
+  .term-bar .t { font-family: var(--font-mono); font-size: 0.74rem; color: var(--fg-muted); margin-left: 8px; }
+  .term-body { padding: 22px 22px 26px; font-family: var(--font-mono); font-size: 0.83rem; line-height: 1.85; overflow-x: auto; }
+  .term-body .line { white-space: pre; }
+  .term-body .prompt { color: var(--cyan); }
+  .term-body .cmd { color: var(--fg); }
+  .term-body .flag { color: var(--intent); }
+  .term-body .str { color: var(--fact); }
+  .term-body .out { color: var(--fg-muted); }
+  .term-body .ok { color: var(--fact); }
+  .term-body .warn { color: var(--hint); }
+  .term-body .cursor { display: inline-block; width: 8px; height: 15px; background: var(--cyan); vertical-align: middle; animation: blink 1.1s step-end infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .cmd-list { display: flex; flex-direction: column; gap: 16px; }
+  .cmd-item { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 18px 20px; background: var(--surface); transition: border-color 0.25s var(--ease), transform 0.25s var(--ease); }
+  .cmd-item:hover { border-color: var(--line-strong); transform: translateX(4px); }
+  .cmd-item .name { font-family: var(--font-mono); font-size: 0.9rem; color: var(--cyan); margin-bottom: 6px; font-weight: 500; }
+  .cmd-item p { font-size: 0.88rem; color: var(--fg-dim); }
+
+  /* ---------- Product preview ---------- */
+  .preview-wrap { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); box-shadow: 0 50px 110px -55px rgba(0, 0, 0, 0.9); }
+  .app-bar { display: flex; align-items: center; gap: 14px; padding: 14px 20px; background: #0a1220; border-bottom: 1px solid var(--line); }
+  .app-bar .dots { display: flex; gap: 7px; }
+  .app-bar .dots i { width: 11px; height: 11px; border-radius: 50%; }
+  .app-bar .dots i:nth-child(1){ background:#ff5f57;} .app-bar .dots i:nth-child(2){ background:#febc2e;} .app-bar .dots i:nth-child(3){ background:#28c840;}
+  .app-bar .url { flex: 1; font-family: var(--font-mono); font-size: 0.74rem; color: var(--fg-muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; max-width: 340px; }
+  .app-bar .badges { display: flex; gap: 8px; margin-left: auto; }
+  .app-bar .badges .b { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 600; padding: 4px 10px; border-radius: 99px; }
+  .app-body { display: grid; grid-template-columns: 1fr 300px; min-height: 400px; }
+  .app-canvas { position: relative; padding: 20px; background:
+      radial-gradient(90% 90% at 40% 30%, rgba(25,216,255,0.04), transparent 60%),
+      linear-gradient(rgba(230, 251, 255, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(230, 251, 255, 0.03) 1px, transparent 1px);
+    background-size: auto, 30px 30px, 30px 30px; border-right: 1px solid var(--line);
+  }
+  .app-side { padding: 22px; background: var(--bg-soft); }
+  .app-side .st { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-muted); margin-bottom: 14px; }
+  .app-side .detail-chip { display: inline-block; font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; color: var(--intent); background: var(--intent-soft); padding: 4px 11px; border-radius: 99px; margin-bottom: 16px; }
+  .app-side h4 { font-family: var(--font-display); font-size: 1rem; margin-bottom: 10px; }
+  .app-side p { font-size: 0.84rem; color: var(--fg-dim); line-height: 1.6; margin-bottom: 20px; }
+  .app-side .produced { font-family: var(--font-mono); font-size: 0.72rem; color: var(--fg-muted); padding-top: 16px; border-top: 1px solid var(--line); }
+  .app-side .produced b { color: var(--fact); font-weight: 500; display: block; margin-top: 4px; font-size: 0.8rem; }
+  .preview-caption { display: flex; align-items: center; gap: 10px; justify-content: center; margin-top: 26px; font-family: var(--font-mono); font-size: 0.82rem; color: var(--fg-muted); }
+  .preview-caption b { color: var(--cyan); font-weight: 500; }
+  .preview-caption .sep { color: var(--intent); }
+
+  /* ---------- Foundations ---------- */
+  .found-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .found-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 26px 24px; background: var(--surface); transition: transform 0.3s var(--ease), border-color 0.3s var(--ease); }
+  .found-card:hover { transform: translateY(-3px); border-color: var(--line-strong); }
+  .found-card .yr { font-family: var(--font-mono); font-size: 0.7rem; color: var(--cyan); letter-spacing: 0.08em; margin-bottom: 14px; }
+  .found-card h4 { font-size: 1.05rem; margin-bottom: 10px; }
+  .found-card p { font-size: 0.86rem; color: var(--fg-dim); line-height: 1.6; }
+
+  /* ---------- CTA ---------- */
+  .cta-band { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); padding: clamp(40px, 6vw, 70px); text-align: center; position: relative; overflow: hidden;
+    background: radial-gradient(120% 160% at 50% 0%, rgba(25, 216, 255, 0.10), transparent 60%), linear-gradient(180deg, var(--surface), var(--bg-soft)); }
+  .cta-band::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(230,251,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(230,251,255,0.03) 1px, transparent 1px); background-size: 34px 34px; opacity: 0.5; pointer-events: none; }
+  .cta-band > * { position: relative; z-index: 1; }
+  .cta-band h2 { font-size: clamp(1.8rem, 4vw, 2.7rem); margin-bottom: 18px; }
+  .cta-band p { color: var(--fg-dim); max-width: 540px; margin: 0 auto 30px; font-size: 1.02rem; }
+  .install {
+    display: inline-flex; align-items: center; gap: 14px; font-family: var(--font-mono); font-size: 0.85rem;
+    background: #040d15; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 13px 18px; margin-bottom: 30px; max-width: 100%; overflow-x: auto;
+  }
+  .install .p { color: var(--fact); }
+  .install code { color: var(--fg); white-space: nowrap; }
+  .install button { background: none; border: none; color: var(--fg-muted); cursor: pointer; padding: 4px; display: inline-flex; transition: color 0.2s; flex-shrink: 0; }
+  .install button:hover { color: var(--cyan); }
+  .install button svg { width: 16px; height: 16px; }
+  .cta-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+
+  /* ---------- Footer ---------- */
+  .site-footer { border-top: 1px solid var(--line); padding: 60px 0 40px; margin-top: 40px; }
+  .footer-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 40px; margin-bottom: 48px; }
+  .footer-brand .brand { margin-bottom: 16px; }
+  .footer-brand p { color: var(--fg-muted); font-size: 0.88rem; max-width: 320px; line-height: 1.65; }
+  .footer-col h5 { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-muted); margin-bottom: 16px; }
+  .footer-col a { display: block; color: var(--fg-dim); font-size: 0.9rem; padding: 6px 0; transition: color 0.2s var(--ease); }
+  .footer-col a:hover { color: var(--cyan); }
+  .footer-bottom { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-top: 28px; border-top: 1px solid var(--line); }
+  .footer-bottom p { font-size: 0.82rem; color: var(--fg-muted); }
+  .footer-bottom .lic { font-family: var(--font-mono); font-size: 0.76rem; }
+  .footer-bottom .lic b { color: var(--fg-dim); font-weight: 500; }
+
+  /* ---------- Reveal animation ---------- */
+  .reveal { opacity: 0; transform: translateY(22px); transition: opacity 0.7s var(--ease), transform 0.7s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+  .reveal.d1 { transition-delay: 0.08s; }
+  .reveal.d2 { transition-delay: 0.16s; }
+  .reveal.d3 { transition-delay: 0.24s; }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 960px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 48px; }
+    .hero-visual { order: -1; }
+    .flow { grid-template-columns: 1fr; }
+    .flow-aside { position: static; }
+    .term-grid { grid-template-columns: 1fr; }
+    .arch-grid > * { grid-column: span 12 !important; }
+    .model-grid { grid-template-columns: 1fr; }
+    .found-grid { grid-template-columns: 1fr 1fr; }
+    .app-body { grid-template-columns: 1fr; }
+    .app-side { border-top: 1px solid var(--line); }
+    .footer-grid { grid-template-columns: 1fr; gap: 32px; }
+  }
+  @media (max-width: 720px) {
+    .nav-links, .nav-cta .btn-ghost { display: none; }
+    .nav-toggle { display: inline-flex; }
+    .compare-grid { grid-template-columns: 1fr; }
+    .found-grid { grid-template-columns: 1fr; }
+    .mobile-menu.open { display: block; }
+    .container { padding: 0 20px; }
+  }
+
+  .mobile-menu { display: none; border-bottom: 1px solid var(--line); background: var(--bg-soft); }
+  .mobile-menu a { display: block; padding: 15px 0; color: var(--fg-dim); border-top: 1px solid var(--line); font-size: 0.98rem; }
+  .mobile-menu a:first-child { border-top: none; }
+  .mobile-menu .btn { width: 100%; margin: 16px 0 6px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<a href="#main" class="skip-link">跳到主内容</a>
+
+<header class="site-header" id="siteHeader">
+  <div class="container nav">
+    <a href="#top" class="brand" aria-label="CyberCTF Agent 首页">
+      <svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M23.2 29.98 42.3 21.05" stroke="#19d8ff" stroke-width="4" stroke-linecap="round"/>
+        <path d="M23.2 34.02 42.3 42.95" stroke="#4df06d" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="18" cy="32" r="4.75" stroke="#19d8ff" stroke-width="3.5"/>
+        <circle cx="47" cy="18" r="4.75" stroke="#4df06d" stroke-width="3.5"/>
+        <circle cx="47" cy="46" r="4.75" stroke="#8d6bff" stroke-width="3.5"/>
+      </svg>
+      <span><b>CyberCTF</b> Agent</span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#model">模型</a>
+      <a href="#workflow">工作流</a>
+      <a href="#architecture">架构</a>
+      <a href="#cli">CLI</a>
+      <a href="#preview">界面</a>
+    </nav>
+    <div class="nav-cta">
+      <a href="https://github.com/frank1q22/cyberctf-agent" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.7c-2.78.62-3.37-1.37-3.37-1.37-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9v2.81c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+        GitHub
+      </a>
+      <a href="/app" class="btn btn-primary btn-sm">进入控制台</a>
+      <button class="nav-toggle" id="navToggle" aria-label="打开菜单" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="mobile-menu container" id="mobileMenu">
+    <a href="#model">模型</a>
+    <a href="#workflow">工作流</a>
+    <a href="#architecture">架构</a>
+    <a href="#cli">CLI</a>
+    <a href="#preview">界面</a>
+    <a href="/app" class="btn btn-primary">进入控制台</a>
+    <a href="#start" class="btn btn-ghost">快速开始</a>
+  </div>
+</header>
+
+<main id="main">
+<span id="top"></span>
+
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="hero-badge"><span class="dot"></span>OPEN SOURCE · AGPL-3.0 · 授权 CTF 训练</span>
+      <h1>把每一次解题，<br>收敛成一张<span class="accent">可审计的事实图</span>。</h1>
+      <p class="sub">CyberCTF Agent 把 LLM 的解题过程建模为有因果关系的有向图。模型只负责读图、决策、产出新事实——图的一致性由一个独立的 server 维护。每一步，包括失败，都是图上可追溯的节点。</p>
+      <div class="hero-actions">
+        <a href="/app" class="btn btn-primary">
+          进入控制台
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+        <a href="#start" class="btn btn-ghost">快速开始</a>
+      </div>
+      <div class="hero-meta">
+        <div class="item"><i style="background:var(--cyan)"></i>确定性 Web 预检</div>
+        <div class="item"><i style="background:var(--fact)"></i>Fact / Intent / Hint 图</div>
+        <div class="item"><i style="background:var(--intent)"></i>隔离容器 Worker</div>
+      </div>
+    </div>
+
+    <div class="hero-visual reveal">
+      <div class="graph-frame">
+        <div class="frame-top">
+          <span class="label">// live fact graph</span>
+          <div class="frame-chips">
+            <span class="chip fact">6 FACTS</span>
+            <span class="chip intent">5 INTENTS</span>
+          </div>
+        </div>
+        <svg class="hero-svg" viewBox="0 0 460 380" fill="none" role="img" aria-label="事实图可视化：从 origin 经 Fact 与 Intent 推进到 goal">
+          <!-- edges -->
+          <g stroke-linecap="round" fill="none">
+            <path class="edge" d="M92 96 L214 150" stroke="#19d8ff" stroke-width="2.2"/>
+            <path class="edge" d="M214 150 L120 236" stroke="#4df06d" stroke-width="2.2"/>
+            <path class="edge" d="M214 150 L336 116" stroke="#8d6bff" stroke-width="2.2"/>
+            <path class="edge" d="M336 116 L360 250" stroke="#8d6bff" stroke-width="2.2"/>
+            <path class="edge" d="M120 236 L262 300" stroke="#4df06d" stroke-width="2.2"/>
+            <path class="edge" d="M360 250 L262 300" stroke="#ffb451" stroke-width="2.2"/>
+          </g>
+          <!-- nodes -->
+          <g font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600" text-anchor="middle">
+            <g class="node-pulse">
+              <rect x="42" y="76" width="100" height="40" rx="10" fill="#0a1a26" stroke="#19d8ff" stroke-width="1.5"/>
+              <circle cx="60" cy="96" r="4" fill="#19d8ff"/>
+              <text x="82" y="100" fill="#cdeefb">origin</text>
+            </g>
+            <g class="node-pulse d1">
+              <rect x="168" y="130" width="92" height="40" rx="10" fill="#0c1f16" stroke="#4df06d" stroke-width="1.5"/>
+              <circle cx="186" cy="150" r="4" fill="#4df06d"/>
+              <text x="210" y="154" fill="#d4f8dc">f001</text>
+            </g>
+            <g class="node-pulse d2">
+              <rect x="290" y="96" width="92" height="40" rx="10" fill="#150f24" stroke="#8d6bff" stroke-width="1.5"/>
+              <circle cx="308" cy="116" r="4" fill="#8d6bff"/>
+              <text x="332" y="120" fill="#e0d7ff">i004</text>
+            </g>
+            <g class="node-pulse d1">
+              <rect x="74" y="216" width="92" height="40" rx="10" fill="#0c1f16" stroke="#4df06d" stroke-width="1.5"/>
+              <circle cx="92" cy="236" r="4" fill="#4df06d"/>
+              <text x="116" y="240" fill="#d4f8dc">f003</text>
+            </g>
+            <g class="node-pulse d3">
+              <rect x="314" y="230" width="92" height="40" rx="10" fill="#150f24" stroke="#8d6bff" stroke-width="1.5"/>
+              <circle cx="332" cy="250" r="4" fill="#8d6bff"/>
+              <text x="356" y="254" fill="#e0d7ff">i005</text>
+            </g>
+            <g class="node-pulse d2">
+              <rect x="212" y="280" width="100" height="42" rx="10" fill="#241a08" stroke="#ffb451" stroke-width="1.8"/>
+              <circle cx="232" cy="301" r="4.5" fill="#ffb451"/>
+              <text x="256" y="305" fill="#ffe6bd">goal</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider-glow"></div>
+
+<!-- ============ COMPARISON ============ -->
+<section class="section-pad" id="why">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">01 · 为什么不是又一个长 prompt</span>
+      <h2 class="h2">解题过程，不该只是一段无法复盘的独白</h2>
+      <p class="lead">大多数 LLM CTF 项目走同一条路：塞个长 prompt 给模型，让它一边自言自语一边调工具。过程没有节点，失败没有锚点，复盘只能靠人读 transcript。这里换了一条路。</p>
+    </div>
+    <div class="compare-grid">
+      <div class="compare-card legacy reveal">
+        <span class="tag">// 传统 LLM Agent</span>
+        <h3>对话式：过程即一段文字</h3>
+        <ul class="compare-list">
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span>一个长 prompt 塞满目标与工具说明，模型循环 reasoning。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span>决策与执行混在同一段自述里，无法单独调度。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span>失败信息被后续输出覆盖，负向经验直接丢失。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span>复盘只能靠人从头读一遍 transcript。</span></li>
+        </ul>
+      </div>
+      <div class="compare-card ours reveal d1">
+        <span class="tag">// CyberCTF Agent</span>
+        <h3>图驱动：每一步都是节点</h3>
+        <ul class="compare-list">
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>过程被切成节点：每个事实是 Fact，每个方向是 Intent。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>决策与执行分离：<code style="font-family:var(--font-mono);font-size:0.82em;color:var(--intent)">reason</code> 看全图，<code style="font-family:var(--font-mono);font-size:0.82em;color:var(--fact)">explore</code> 只盯一条。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>失败也是事实：负向信息以新 Fact 落图，不被覆盖。</span></li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>全程可审计、可 kill、可从任意节点复盘。</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MODEL ============ -->
+<section class="section-pad" id="model">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">02 · 数据模型</span>
+      <h2 class="h2">三种节点，一张超图</h2>
+      <p class="lead">整张图只由三类内容物构成。它们是黑板上的三种笔迹：验证过的证据、待探索的方向、以及来自操作员的意图。</p>
+    </div>
+    <div class="model-grid">
+      <article class="model-card reveal" style="--c: var(--fact)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+        <div class="node-id">FACT · 已验证证据</div>
+        <h3>Fact <small>事实</small></h3>
+        <p>一条经过验证的挑战证据，不可变。从 <code style="font-family:var(--font-mono);color:var(--cyan)">origin</code> 一路长到 <code style="font-family:var(--font-mono);color:var(--goal)">goal</code>，携带 artifacts 与 verified 标记。</p>
+        <div class="meta-row">
+          <span class="m">credential</span><span class="m">endpoint</span><span class="m">service</span><span class="m">file</span><span class="m">flag</span><span class="m">anomaly</span><span class="m">note</span>
+        </div>
+      </article>
+      <article class="model-card reveal d1" style="--c: var(--intent)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/><path d="M9 6h4a2 2 0 0 1 2 2v1M9 18h4a2 2 0 0 0 2-2v-1"/></svg></div>
+        <div class="node-id">INTENT · 超边 from → to</div>
+        <h3>Intent <small>意图</small></h3>
+        <p>一个高价值探索方向。作为超边连接一组来源事实（from ≥ 1）指向一个结论（to，尚无结论时为 null），保留 creator 与 worker。</p>
+        <div class="meta-row">
+          <span class="m">from_[]</span><span class="m">to?</span><span class="m">creator</span><span class="m">worker</span><span class="m">heartbeat</span>
+        </div>
+      </article>
+      <article class="model-card reveal d2" style="--c: var(--hint)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2Z"/><path d="M9 21h6"/></svg></div>
+        <div class="node-id">HINT · 指挥官意图</div>
+        <h3>Hint <small>提示</small></h3>
+        <p>求解过程中注入的操作员指导。它不参与图的因果推导，而是扮演“指挥官意图”，为 worker 的自主决策提供方向约束。</p>
+        <div class="meta-row">
+          <span class="m">operator</span><span class="m">mission-command</span><span class="m">injected</span>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider"></div>
+
+<!-- ============ WORKFLOW ============ -->
+<section class="section-pad" id="workflow">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">03 · 调度循环</span>
+      <h2 class="h2">从预检到收敛，一次完整的 OODA</h2>
+      <p class="lead">每个 worker 跑的就是一次 Observe-Orient-Decide-Act：读图 → 判断 → 声明 Intent → 执行 → 落 Fact。而在第一个模型 worker 启动前，一条确定性流水线已经先行。</p>
+    </div>
+    <div class="flow">
+      <div class="flow-steps reveal">
+        <div class="step" data-c="cyan">
+          <div class="num">00</div>
+          <div class="body">
+            <h4>Web Preflight <code>确定性侦察</code></h4>
+            <p>对 HTTP/HTTPS origin 做不依赖 LLM 的侦察：classify + web_probe 记录路由、表单、调试、响应形态、解析边界信号为图上 hint。高信号异常走策略注册表——命中即可直接结题。</p>
+          </div>
+        </div>
+        <div class="step" data-c="cyan">
+          <div class="num">01</div>
+          <div class="body">
+            <h4><code>reason</code> · 看全图</h4>
+            <p>读整张事实图，判断下一步该往哪走，产出一条新的 Intent。reason 是项目级的锁，保证方向决策不会彼此打架。</p>
+          </div>
+        </div>
+        <div class="step" data-c="intent">
+          <div class="num">02</div>
+          <div class="body">
+            <h4><code>explore</code> · 盯一条 Intent</h4>
+            <p>认领一条 Intent，在隔离容器里跑一次执行。worker 只写文件与 stdout，由 Dispatcher 翻译成图上的操作。</p>
+          </div>
+        </div>
+        <div class="step" data-c="fact">
+          <div class="num">03</div>
+          <div class="body">
+            <h4>Fact 落图 · 成败皆留存</h4>
+            <p>新证据写回图——成功是 Fact，失败同样是 Fact。负向信息永不被覆盖，成为后续决策的锚点。</p>
+          </div>
+        </div>
+        <div class="step" data-c="hint">
+          <div class="num">04</div>
+          <div class="body">
+            <h4>completed · 命中 goal</h4>
+            <p>当某条 Intent 的 to 指向 goal，项目收敛完成。整条路径 origin → … → goal 完整可回放。</p>
+          </div>
+        </div>
+      </div>
+      <aside class="flow-aside reveal d1">
+        <span class="tag">// preflight 捕获的信号</span>
+        <h3>不靠 LLM，也能先解一层</h3>
+        <p>确定性预检把可枚举的侦察结果沉淀成图上 hint，让模型从更高的信息起点开始决策，也能独立解掉一部分 web 题。</p>
+        <ul class="signal-list">
+          <li><span>▸</span> route · 路由与端点枚举</li>
+          <li><span>▸</span> form · 表单与输入面</li>
+          <li><span>▸</span> debug · 调试泄露特征</li>
+          <li><span>▸</span> response-shape · 响应形态</li>
+          <li><span>▸</span> parser-boundary · 解析边界异常</li>
+        </ul>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider"></div>
+
+<!-- ============ ARCHITECTURE ============ -->
+<section class="section-pad" id="architecture">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">04 · 顶层架构</span>
+      <h2 class="h2">Server 不做决策，Worker 不碰 Server</h2>
+      <p class="lead">进程拓扑上钉住两件事：所有“想”的部分外包给容器里的 LLM CLI；worker 与 server 从不直接通信，中间由 Dispatcher 翻译。</p>
+    </div>
+    <div class="arch-grid">
+      <div class="arch-card col-7 reveal" style="--c: var(--cyan)">
+        <div class="head">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></div>
+          <div><h3>FastAPI Server</h3><div class="role">校验 · 写库 · 管超时</div></div>
+        </div>
+        <p>没有任何决策逻辑。它只做幂等校验、心跳维护、超时清理，把状态落进 SQLite（WAL 模式）。所有推理都在容器外。</p>
+        <div class="pill-row">
+          <span class="pill">/projects</span><span class="pill">/intents</span><span class="pill">/hints</span><span class="pill">/reason</span><span class="pill">/complete</span><span class="pill">/reopen</span><span class="pill">/export?format=yaml|timeline</span>
+        </div>
+      </div>
+      <div class="arch-card col-5 reveal d1" style="--c: var(--intent)">
+        <div class="head">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg></div>
+          <div><h3>Dispatcher</h3><div class="role">单进程 · 多线程</div></div>
+        </div>
+        <p>调度循环的中枢。它翻译 worker 的 JSON 输出为图操作，管理心跳租约、预算与执行轨迹。</p>
+        <div class="pill-row">
+          <span class="pill">DispatcherLoop</span><span class="pill">bootstrap</span><span class="pill">reason</span><span class="pill">explore</span><span class="pill">HeartbeatLease</span><span class="pill">TraceWriter · JSONL</span><span class="pill">BudgetTracker</span>
+        </div>
+      </div>
+      <div class="arch-card col-12 reveal d2" style="--c: var(--fact)">
+        <div class="head">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2M5.5 7 2 12l3.5 5M18.5 7 22 12l-3.5 5M12 2v20"/></svg></div>
+          <div><h3>Kali / CyberCTF Worker 容器</h3><div class="role">每 project 或每 task 一个 · 完全隔离</div></div>
+        </div>
+        <p>在隔离容器里运行 LLM CLI 与整套安全工具链。worker 只写 <code style="font-family:var(--font-mono);color:var(--fact)">/tmp/...result.json</code> 与 stdout，能跑、能 kill、能审计。</p>
+        <div class="pill-row">
+          <span class="pill">claude / codex / pi CLI</span><span class="pill">nmap</span><span class="pill">sqlmap</span><span class="pill">pwntools</span><span class="pill">nuclei</span><span class="pill">ffuf</span><span class="pill">ghidra</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider"></div>
+
+<!-- ============ CLI / TERMINAL ============ -->
+<section class="section-pad" id="cli">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">05 · 命令行</span>
+      <h2 class="h2">一条命令，起一道题</h2>
+      <p class="lead">Web UI 与 CLI 共享同一套 server 协议。喜欢终端的人，全流程都能在命令行里完成——创建、观察、注入提示。</p>
+    </div>
+    <div class="term-grid">
+      <div class="cmd-list reveal">
+        <div class="cmd-item">
+          <div class="name">cyberagent solve</div>
+          <p>创建挑战并启动求解，指定 title / origin / goal。</p>
+        </div>
+        <div class="cmd-item">
+          <div class="name">cyberagent status</div>
+          <p>查看所有项目的进度与状态。</p>
+        </div>
+        <div class="cmd-item">
+          <div class="name">cyberagent show &lt;id&gt;</div>
+          <p>展开单个项目的完整事实图。</p>
+        </div>
+        <div class="cmd-item">
+          <div class="name">cyberagent hint &lt;id&gt;</div>
+          <p>向求解中的项目注入操作员提示。</p>
+        </div>
+      </div>
+      <div class="terminal reveal d1">
+        <div class="term-bar">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <span class="t">frank1q22 — cyberagent — zsh</span>
+        </div>
+        <div class="term-body">
+<div class="line"><span class="prompt">$</span> <span class="cmd">uv run --project frank1q22 cyberagent solve \</span></div>
+<div class="line">  <span class="flag">--title</span> <span class="str">"baby-web"</span> \</div>
+<div class="line">  <span class="flag">--origin</span> <span class="str">"http://challenge.local:8080"</span> \</div>
+<div class="line">  <span class="flag">--goal</span> <span class="str">"Find and verify the flag"</span></div>
+<div class="line"><span class="out">→ preflight: 4 signals captured, 2 routed as hints</span></div>
+<div class="line"><span class="out">→ reason: intent i001 created  ·  explore: worker claimed</span></div>
+<div class="line"><span class="ok">✓ project proj_014 started  ·  UI http://127.0.0.1:8000</span></div>
+<div class="line"> </div>
+<div class="line"><span class="prompt">$</span> <span class="cmd">cyberagent hint proj_014</span> <span class="str">"Focus on the JWT cookie"</span></div>
+<div class="line"><span class="warn">✓ hint injected into proj_014</span></div>
+<div class="line"><span class="prompt">$</span> <span class="cursor"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider"></div>
+
+<!-- ============ PREVIEW ============ -->
+<section class="section-pad" id="preview">
+  <div class="container">
+    <div class="section-head reveal" style="margin-left:auto;margin-right:auto;text-align:center">
+      <span class="kicker mono-only" style="justify-content:center">06 · 图可视化界面</span>
+      <h2 class="h2">看得见的推理，点得开的证据</h2>
+      <p class="lead" style="margin-left:auto;margin-right:auto">浏览器里打开 <code style="font-family:var(--font-mono);color:var(--cyan)">127.0.0.1:8000</code>，整张事实图实时铺开。点开任意节点，就能看到它是被哪条 Intent、哪个 worker 产出的。</p>
+    </div>
+    <div class="preview-wrap reveal">
+      <div class="app-bar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <span class="url">127.0.0.1:8000 — CyberCTF Agent</span>
+        <div class="badges">
+          <span class="b" style="color:var(--cyan);background:var(--cyan-soft)">6 FACTS</span>
+          <span class="b" style="color:var(--fact);background:var(--fact-soft)">5 INTENTS</span>
+        </div>
+      </div>
+      <div class="app-body">
+        <div class="app-canvas">
+          <svg viewBox="0 0 640 360" fill="none" width="100%" style="height:auto" role="img" aria-label="产品界面中的事实图：Origin、Fact、Intent、Evidence 汇聚到 Goal">
+            <g stroke-linecap="round" fill="none" opacity="0.9">
+              <path d="M138 128 L262 96" stroke="#19d8ff" stroke-width="2.4"/>
+              <path d="M262 96 L392 168" stroke="#4df06d" stroke-width="2.4"/>
+              <path d="M392 168 L300 262" stroke="#8d6bff" stroke-width="2.4"/>
+              <path d="M138 128 L214 236" stroke="#19d8ff" stroke-width="2.4"/>
+              <path d="M214 236 L300 262" stroke="#4df06d" stroke-width="2.4"/>
+              <path d="M300 262 L456 250" stroke="#ffb451" stroke-width="2.4"/>
+            </g>
+            <g font-family="'JetBrains Mono', monospace" font-weight="700" text-anchor="middle" font-size="15">
+              <g><rect x="78" y="108" width="120" height="44" rx="12" fill="#0ea5e9"/><text x="138" y="135" fill="#031018">Origin</text></g>
+              <g><rect x="206" y="74" width="112" height="44" rx="12" fill="#22c55e"/><text x="262" y="101" fill="#03130a">Fact</text></g>
+              <g><rect x="338" y="146" width="118" height="44" rx="12" fill="#8d6bff"/><text x="397" y="173" fill="#ffffff">Intent</text></g>
+              <g><rect x="150" y="214" width="132" height="44" rx="12" fill="#6366f1"/><text x="216" y="241" fill="#ffffff">Evidence</text></g>
+              <g><rect x="404" y="228" width="112" height="46" rx="12" fill="#ffb451"/><text x="460" y="256" fill="#241703">Goal</text></g>
+            </g>
+          </svg>
+        </div>
+        <div class="app-side">
+          <div class="st">Detail</div>
+          <span class="detail-chip">f004 · FACT</span>
+          <h4>解析边界已确认</h4>
+          <p>Intent i004 explored：template parser boundary confirmed with evidence. artifacts 已归档，verified = true。</p>
+          <div class="produced">PRODUCED BY<b>worker.cyberctf</b></div>
+        </div>
+      </div>
+    </div>
+    <div class="preview-caption reveal">
+      <span>Every step is traceable</span>
+      <span class="sep">·</span>
+      <b>Fact → Intent → Hint → verified result</b>
+    </div>
+    <div class="reveal" style="text-align:center;margin-top:22px">
+      <a href="/app" class="btn btn-primary">
+        进入控制台
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </a>
+    </div>
+  </div>
+</section>
+
+<div class="container"><hr class="divider"></div>
+
+<!-- ============ FOUNDATIONS ============ -->
+<section class="section-pad" id="foundations">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="kicker">07 · 理论底座</span>
+      <h2 class="h2">不是凭空发明，是把老概念对齐到位</h2>
+      <p class="lead">协议里几乎每一处“看起来奇怪”的设计——为什么 Fact 不可变、为什么 Intent 保留 worker 字段、为什么 reason 是项目级锁——都能在这四个经典概念上找到出处。</p>
+    </div>
+    <div class="found-grid">
+      <div class="found-card reveal">
+        <div class="yr">Hearsay-II · 1970s</div>
+        <h4>黑板架构</h4>
+        <p>一块共享内存，多个专家各自往上写，没有中央调度。Fact / Intent / Hint 就是黑板上的内容物。</p>
+      </div>
+      <div class="found-card reveal d1">
+        <div class="yr">Stigmergy</div>
+        <h4>信息素协调</h4>
+        <p>Agent 之间不直接通信，只改环境（写图），其他 Agent 读图后再决策。</p>
+      </div>
+      <div class="found-card reveal d2">
+        <div class="yr">Boyd · OODA</div>
+        <h4>观察-判断-决策-行动</h4>
+        <p>每个 worker 跑的就是一次 OODA：读图 → 判断 → 声明 Intent → 执行 → 落 Fact。</p>
+      </div>
+      <div class="found-card reveal d3">
+        <div class="yr">Mission Command</div>
+        <h4>任务式指挥</h4>
+        <p>上层只下达 goal，worker 自主决策，Hint 扮演指挥官意图。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CTA / START ============ -->
+<section class="section-pad" id="start">
+  <div class="container">
+    <div class="cta-band reveal">
+      <span class="kicker mono-only" style="justify-content:center">GET STARTED</span>
+      <h2>一条命令，装好整套流水线</h2>
+      <p>Windows 一键安装脚本会检查 uv、Docker Desktop、Python 依赖、.env 与 worker 镜像，缺失项尽量通过 winget 自动补齐。</p>
+      <div class="install">
+        <span class="p">PS&gt;</span>
+        <code id="installCmd">powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallPrerequisites</code>
+        <button id="copyBtn" aria-label="复制安装命令" title="复制">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      </div>
+      <div class="cta-actions">
+        <a href="/app" class="btn btn-primary">
+          进入控制台
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+        <a href="https://github.com/frank1q22/cyberctf-agent" class="btn btn-ghost" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.7c-2.78.62-3.37-1.37-3.37-1.37-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9v2.81c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+          在 GitHub 查看源码
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- ============ FOOTER ============ -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M23.2 29.98 42.3 21.05" stroke="#19d8ff" stroke-width="4" stroke-linecap="round"/>
+            <path d="M23.2 34.02 42.3 42.95" stroke="#4df06d" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="18" cy="32" r="4.75" stroke="#19d8ff" stroke-width="3.5"/>
+            <circle cx="47" cy="18" r="4.75" stroke="#4df06d" stroke-width="3.5"/>
+            <circle cx="47" cy="46" r="4.75" stroke="#8d6bff" stroke-width="3.5"/>
+          </svg>
+          <span><b>CyberCTF</b> Agent</span>
+        </div>
+        <p>把 LLM CTF 求解重写成一张可审计、可 kill、可复盘的事实图。用于授权的安全训练、挑战重放与 agent 工作流研究。</p>
+      </div>
+      <div class="footer-col">
+        <h5>产品</h5>
+        <a href="#model">数据模型</a>
+        <a href="#workflow">调度循环</a>
+        <a href="#architecture">顶层架构</a>
+        <a href="#preview">图可视化界面</a>
+      </div>
+      <div class="footer-col">
+        <h5>资源</h5>
+        <a href="https://github.com/frank1q22/cyberctf-agent" target="_blank" rel="noopener">GitHub 仓库</a>
+        <a href="#cli">CLI 参考</a>
+        <a href="#start">快速开始</a>
+        <a href="#foundations">设计理论</a>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>© <span id="year">2026</span> frank1q22 / cyberctf-agent · 面向授权安全训练</p>
+      <p class="lic">AGPL-3.0 · derivative of <b>oritera/Cairn</b></p>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    "use strict";
+
+    // Header shadow on scroll
+    var header = document.getElementById("siteHeader");
+    var onScroll = function () {
+      if (window.scrollY > 8) header.classList.add("scrolled");
+      else header.classList.remove("scrolled");
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    // Mobile menu
+    var toggle = document.getElementById("navToggle");
+    var menu = document.getElementById("mobileMenu");
+    if (toggle && menu) {
+      toggle.addEventListener("click", function () {
+        var open = menu.classList.toggle("open");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      menu.querySelectorAll("a").forEach(function (a) {
+        a.addEventListener("click", function () {
+          menu.classList.remove("open");
+          toggle.setAttribute("aria-expanded", "false");
+        });
+      });
+    }
+
+    // Reveal on scroll
+    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var revealEls = document.querySelectorAll(".reveal");
+    if (reduce || !("IntersectionObserver" in window)) {
+      revealEls.forEach(function (el) { el.classList.add("in"); });
+    } else {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+        });
+      }, { threshold: 0.12, rootMargin: "0px 0px -8% 0px" });
+      revealEls.forEach(function (el) { io.observe(el); });
+    }
+
+    // Active nav link via section observer
+    var navLinks = Array.prototype.slice.call(document.querySelectorAll(".nav-links a"));
+    var sections = navLinks
+      .map(function (a) { return document.querySelector(a.getAttribute("href")); })
+      .filter(Boolean);
+    if ("IntersectionObserver" in window && sections.length) {
+      var navIO = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting) {
+            var id = e.target.getAttribute("id");
+            navLinks.forEach(function (a) {
+              a.classList.toggle("active", a.getAttribute("href") === "#" + id);
+            });
+          }
+        });
+      }, { threshold: 0.4, rootMargin: "-40% 0px -55% 0px" });
+      sections.forEach(function (s) { navIO.observe(s); });
+    }
+
+    // Copy install command
+    var copyBtn = document.getElementById("copyBtn");
+    var installCmd = document.getElementById("installCmd");
+    if (copyBtn && installCmd) {
+      copyBtn.addEventListener("click", function () {
+        var text = installCmd.textContent.trim();
+        var done = function () {
+          copyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#4df06d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+          setTimeout(function () {
+            copyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+          }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(function () {});
+        }
+      });
+    }
+
+    // Current year
+    var yearEl = document.getElementById("year");
+    if (yearEl) yearEl.textContent = new Date().getFullYear();
+  })();
+</script>
+</body>
+</html>

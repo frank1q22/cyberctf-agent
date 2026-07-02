@@ -1,4 +1,4 @@
-﻿# Task
+# Task
 You are in conclude phase for a CTF exploration task. Stop executing commands immediately and return the best confirmed result for the Current Intent.
 
 # Output Requirements
@@ -7,6 +7,11 @@ Return only one raw JSON object. Do not output anything else.
 
 ```json
 {"accepted": true, "data": {"description": "..."}}
+```
+
+Optional fact tags (all optional): `type` (one of `credential`, `endpoint`, `service`, `file`, `flag`, `anomaly`, `note`), `artifacts` (saved file paths), `verified` (true only with reproducible evidence):
+```json
+{"accepted": true, "data": {"description": "...", "type": "flag", "artifacts": ["/tmp/poc.py"], "verified": true}}
 ```
 
 # Rules

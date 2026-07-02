@@ -1,6 +1,7 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 from frank1q22.dispatcher.runtime.cancellation import TaskCancellation
 
@@ -15,6 +16,7 @@ class RunningTask:
     fact_count: int | None = None
     hint_count: int | None = None
     open_intent_count: int | None = None
+    dispatched_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass(slots=True)

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 import json
@@ -175,6 +175,17 @@ class ContainerConfig(BaseModel):
     completed_action: CompletedAction
     cap_add: list[str] = Field(default_factory=list)
     local_workdir: str = ".cyberagent/workspaces"
+    # When true (docker mode only), each task runs in its own ephemeral container
+    # that is removed when the task finishes, instead of a shared per-project
+    # container. Stronger isolation at the cost of losing filesystem state
+    # between tasks (the fact graph remains the durable memory).
+    per_task: bool = False
+    # Isolation hardening (docker mode only; all optional and backward compatible).
+    cap_drop: list[str] = Field(default_factory=list)
+    security_opt: list[str] = Field(default_factory=list)
+    read_only: bool = False
+    mem_limit: str = ""
+    pids_limit: int = Field(ge=0, default=0)
 
 
 class RuntimeConfig(BaseModel):
@@ -187,6 +198,19 @@ class RuntimeConfig(BaseModel):
     prompt_group: str = Field(min_length=1)
     auto_probe: bool = True
     auto_probe_timeout: int = Field(gt=0, default=25)
+    context_max_facts: int = Field(gt=0, default=80)
+    context_recent_facts: int = Field(ge=0, default=12)
+    trace_path: str = ""
+    project_budget_tasks: int = Field(ge=0, default=0)
+    project_budget_seconds: int = Field(ge=0, default=0)
+    # When true, persist the planner's free-text plan (if the reason model emits a
+    # "plan" field) as a marker-tagged hint, refreshed only when the plan changes.
+    reason_plan_persist: bool = True
+    # Best-of-N candidate sampling: the scheduler considers the top-N eligible
+    # workers and samples among them to spread load and diversify attempts. 1
+    # preserves strict priority selection. This is the configuration foundation
+    # for future per-intent racing.
+    best_of_n: int = Field(ge=1, default=1)
 
 
 class WorkerConfig(BaseModel):

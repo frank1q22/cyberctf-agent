@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import io
 import logging
@@ -22,10 +22,12 @@ LOG = logging.getLogger(__name__)
 class ContainerManager:
     _PREFIX = "frank1q22-dispatch-"
     _STARTUP_PREFIX = "frank1q22-startup-healthcheck-"
+    _TASK_PREFIX = "frank1q22-task-"
 
     def __init__(self, config: ContainerConfig):
         self._config = config
         self._local = config.mode == "local"
+        self._per_task = bool(getattr(config, "per_task", False)) and not self._local
         self._client = None if self._local else docker.from_env()
         self._local_workdir = Path(config.local_workdir).resolve()
         self._ensure_running_locks: dict[str, threading.Lock] = {}
@@ -36,9 +38,87 @@ class ContainerManager:
         if self._client is not None:
             self._client.close()
 
+    def _run_kwargs(self) -> dict:
+        """Assemble docker run kwargs, including optional isolation hardening.
+
+        Only non-empty hardening options are passed so existing deployments that
+        do not configure them keep their current behavior.
+        """
+        kwargs: dict = {
+            "detach": True,
+            "network_mode": self._config.network_mode,
+            "cap_add": self._config.cap_add or None,
+        }
+        if self._config.cap_drop:
+            kwargs["cap_drop"] = self._config.cap_drop
+        if self._config.security_opt:
+            kwargs["security_opt"] = self._config.security_opt
+        if self._config.read_only:
+            kwargs["read_only"] = True
+        if self._config.mem_limit:
+            kwargs["mem_limit"] = self._config.mem_limit
+        if self._config.pids_limit:
+            kwargs["pids_limit"] = self._config.pids_limit
+        return kwargs
+
     def container_name(self, project_id: str) -> str:
         sanitized = project_id.replace("/", "-")
         return f"{self._PREFIX}{sanitized}"
+
+    @property
+    def per_task(self) -> bool:
+        return self._per_task
+
+    def acquire_container(self, project_id: str, task_id: str) -> str:
+        """Return the container a task should use.
+
+        In per-task mode this creates a fresh ephemeral container scoped to the
+        task; otherwise it falls back to the shared per-project container.
+        """
+        if self._per_task:
+            return self._create_task_container(project_id, task_id)
+        return self.ensure_running(project_id)
+
+    def release_container(self, container_name: str) -> None:
+        """Tear down an ephemeral task container; no-op for shared containers."""
+        if self._per_task and container_name.startswith(self._TASK_PREFIX):
+            LOG.info("removing task container container=%s", container_name)
+            self.remove_container(container_name)
+
+    def ensure_phase_container(self, project_id: str, container_name: str) -> str:
+        """Ensure the container for a follow-up phase (e.g. conclude) is running.
+
+        For an ephemeral task container we keep the same one alive; otherwise we
+        re-ensure the shared per-project container.
+        """
+        if self._per_task and container_name.startswith(self._TASK_PREFIX):
+            state = self.inspect_state(container_name)
+            if state is not None and state != "running":
+                self._start_existing(container_name)
+            return container_name
+        return self.ensure_running(project_id)
+
+    def _create_task_container(self, project_id: str, task_id: str) -> str:
+        self.ensure_image_available()
+        sanitized = project_id.replace("/", "-")
+        name = f"{self._TASK_PREFIX}{sanitized}-{task_id}"
+        LOG.info("creating task container project=%s container=%s image=%s", project_id, name, self._config.image)
+        try:
+            self._client.containers.run(
+                self._config.image,
+                ["sleep", "infinity"],
+                name=name,
+                **self._run_kwargs(),
+            )
+        except APIError as exc:
+            if not self._is_name_conflict(exc):
+                raise RuntimeError(f"failed to create task container {name}: {exc}") from exc
+            LOG.info("task container name conflict, reusing container=%s", name)
+            if self.inspect_state(name) != "running":
+                self._start_existing(name)
+        except DockerException as exc:
+            raise RuntimeError(f"failed to create task container {name}: {exc}") from exc
+        return name
 
     def ensure_running(self, project_id: str) -> str:
         name = self.container_name(project_id)
@@ -65,10 +145,8 @@ class ContainerManager:
             self._client.containers.run(
                 self._config.image,
                 ["sleep", "infinity"],
-                detach=True,
                 name=name,
-                network_mode=self._config.network_mode,
-                cap_add=self._config.cap_add or None,
+                **self._run_kwargs(),
             )
             LOG.info("created container project=%s container=%s", project_id, name)
             return name
@@ -104,10 +182,8 @@ class ContainerManager:
             self._client.containers.run(
                 self._config.image,
                 ["sleep", "infinity"],
-                detach=True,
                 name=name,
-                network_mode=self._config.network_mode,
-                cap_add=self._config.cap_add or None,
+                **self._run_kwargs(),
             )
         except DockerException as exc:
             raise RuntimeError(f"failed to create startup container {name}: {exc}") from exc
@@ -217,7 +293,11 @@ class ContainerManager:
         except DockerException as exc:
             LOG.warning("failed to list managed containers error=%s", exc)
             return []
-        return sorted(container.name for container in containers if container.name.startswith(self._PREFIX))
+        return sorted(
+            container.name
+            for container in containers
+            if container.name.startswith(self._PREFIX) or container.name.startswith(self._TASK_PREFIX)
+        )
 
     def needs_completed_cleanup(self, project_id: str) -> bool:
         if self._local:
@@ -279,6 +359,36 @@ class ContainerManager:
         if not ok:
             raise RuntimeError(f"failed to write container file {path}")
         return path
+
+    def read_text_file(self, container_name: str, path: str, *, max_bytes: int = 1_048_576) -> str | None:
+        """Best-effort read of a UTF-8 text file from the worker.
+
+        Returns ``None`` when the file is absent or cannot be read so callers can
+        fall back to parsing process stdout. Never raises for a missing file.
+        """
+        if self._local:
+            try:
+                target = self._local_file_path(container_name, path)
+            except ValueError:
+                return None
+            try:
+                data = target.read_bytes()
+            except (FileNotFoundError, IsADirectoryError, OSError):
+                return None
+            return data[:max_bytes].decode("utf-8", errors="replace")
+        container = self._get_container(container_name)
+        if container is None:
+            return None
+        try:
+            exit_code, output = container.exec_run(["cat", path], demux=False)
+        except DockerException as exc:
+            LOG.debug("read_text_file exec failed container=%s path=%s error=%s", container_name, path, exc)
+            return None
+        if exit_code != 0 or output is None:
+            return None
+        if isinstance(output, tuple):
+            output = output[0] or b""
+        return bytes(output)[:max_bytes].decode("utf-8", errors="replace")
 
     def remove_container(self, name: str, *, force: bool = True) -> None:
         if self._local:

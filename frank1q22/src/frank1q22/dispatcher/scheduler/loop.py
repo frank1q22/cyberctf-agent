@@ -1,6 +1,7 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
+import random
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -10,13 +11,19 @@ from pathlib import Path
 import requests
 
 from frank1q22.dispatcher.config import DispatchConfig, WorkerConfig
-from frank1q22.dispatcher.ctf.web_probe import AUTOPROBE_MARKER, WebProbeResult, run_web_auto_probe
+from frank1q22.dispatcher.ctf.preflight import (
+    PreflightPlugin,
+    PreflightResult,
+    default_preflight_plugins,
+)
+from frank1q22.dispatcher.graph_context import build_focused_graph_yaml
 from frank1q22.dispatcher.models import ReasonCheckpoint, RunningTask
 from frank1q22.dispatcher.protocol.client import CairnClient
 from frank1q22.dispatcher.runtime.cancellation import TaskCancellation
 from frank1q22.dispatcher.runtime.containers import ContainerManager
 from frank1q22.dispatcher.runtime.startup_healthcheck import format_failure_summary, run_startup_healthchecks
-from frank1q22.dispatcher.scheduler.worker_select import choose_worker
+from frank1q22.dispatcher.runtime.trace import ProjectBudgetTracker, TaskSpan, TraceWriter
+from frank1q22.dispatcher.scheduler.worker_select import choose_workers
 from frank1q22.dispatcher.tasks.bootstrap import run_bootstrap_task
 from frank1q22.dispatcher.tasks.explore import run_explore_task
 from frank1q22.dispatcher.tasks.reason import run_reason_task
@@ -28,8 +35,6 @@ REJECTED_RETRY_AFTER_SECONDS = 5
 FAILED_RETRY_AFTER_SECONDS = 60
 BOOTSTRAP_INTENT_DESCRIPTION = "bootstrap"
 BOOTSTRAP_INTENT_CREATOR = "dispatcher.bootstrap"
-AUTOPROBE_INTENT_DESCRIPTION = "dispatcher web autoprobe"
-AUTOPROBE_CREATOR = "dispatcher.autoprobe"
 
 
 @dataclass(slots=True)
@@ -47,6 +52,13 @@ class DispatcherLoop:
         self.config = DispatchConfig.load(config_path)
         self.client = CairnClient(self.config.server)
         self.container_manager = ContainerManager(self.config.container)
+        trace_path = self.config.runtime.trace_path.strip()
+        self.trace = TraceWriter(Path(trace_path) if trace_path else None)
+        self.budget = ProjectBudgetTracker(
+            max_tasks=self.config.runtime.project_budget_tasks,
+            max_seconds=self.config.runtime.project_budget_seconds,
+        )
+        self._budget_stopped: set[str] = set()
         self.executor = ThreadPoolExecutor(max_workers=self.config.runtime.max_workers)
         self.cleanup_executor = ThreadPoolExecutor(max_workers=max(1, min(8, self.config.runtime.max_workers)))
         self.futures: dict[Future[str], RunningTask] = {}
@@ -58,7 +70,8 @@ class DispatcherLoop:
         self._log_state: dict[str, tuple[int, str, tuple[object, ...]]] = {}
         self._cleanup_pending: set[str] = set()
         self._inactive_cleanup_done: dict[str, str] = {}
-        self._auto_probe_runtime_done: set[str] = set()
+        self.preflight_plugins: list[PreflightPlugin] = default_preflight_plugins()
+        self._preflight_runtime_done: set[tuple[str, str]] = set()
         self._stop_event = threading.Event()
         self.project_cursor = 0
         self._settings_checked = False
@@ -93,6 +106,7 @@ class DispatcherLoop:
                     self._initialize_reason_checkpoints(summaries)
                     self._refresh_runtime_projects(summaries)
                     self._cancel_inactive_tasks(summaries)
+                    self._cancel_over_budget_tasks()
                     self._queue_container_cleanups(summaries)
                     self._dispatch_available(summaries)
                 except requests.RequestException as exc:
@@ -188,6 +202,16 @@ class DispatcherLoop:
 
     def _try_dispatch_project(self, summary: ProjectSummary) -> bool:
         skip_scope = f"project:{summary.id}:skip"
+        budget_reason = self.budget.over_budget(summary.id)
+        if budget_reason is not None:
+            self._log_changed(
+                f"{skip_scope}:budget",
+                logging.WARNING,
+                "skip project=%s because budget exceeded (%s); not dispatching new tasks",
+                summary.id,
+                budget_reason,
+            )
+            return False
         container_name = self.container_manager.container_name(summary.id)
         if container_name in self._cleanup_pending:
             self._log_changed(
@@ -269,11 +293,11 @@ class DispatcherLoop:
         return self._dispatch_reason(project, export_yaml, reason_trigger)
 
     def _dispatch_initial_project(self, project: ProjectDetail) -> bool:
-        if self.config.runtime.auto_probe:
-            probe_status = self._maybe_run_auto_probe(project)
-            if probe_status == "completed":
+        for plugin in self.preflight_plugins:
+            status = self._run_preflight_plugin(plugin, project)
+            if status == "completed":
                 return True
-            if probe_status == "updated":
+            if status == "updated":
                 project = self.client.get_project(project.project.id)
                 if project.project.status != "active":
                     return True
@@ -362,6 +386,7 @@ class DispatcherLoop:
             open_intent_count=self._project_open_intent_count(project),
         )
         self.runtime_project_ids.add(project.project.id)
+        self.budget.note_dispatch(project.project.id)
         self._clear_project_log_state(project.project.id)
         LOG.info("dispatched reason project=%s worker=%s trigger=%s", project.project.id, worker.name, trigger)
         return True
@@ -420,6 +445,7 @@ class DispatcherLoop:
             return False
         self.futures[future] = RunningTask(project.project.id, "bootstrap", worker.name, cancellation, intent_id=intent.id)
         self.runtime_project_ids.add(project.project.id)
+        self.budget.note_dispatch(project.project.id)
         self._clear_project_log_state(project.project.id)
         LOG.info("dispatched bootstrap project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
         return True
@@ -440,6 +466,7 @@ class DispatcherLoop:
             )
             return False
         self._clear_log_state(f"project:{project.project.id}:worker:explore")
+        export_yaml = self._explore_graph_yaml(project, intent, export_yaml)
         claim = self.client.heartbeat(project.project.id, intent.id, worker.name)
         if claim.status_code in (403, 409):
             level = logging.INFO if claim.status_code == 403 else logging.WARNING
@@ -479,83 +506,70 @@ class DispatcherLoop:
             return False
         self.futures[future] = RunningTask(project.project.id, "explore", worker.name, cancellation, intent_id=intent.id)
         self.runtime_project_ids.add(project.project.id)
+        self.budget.note_dispatch(project.project.id)
         self._clear_project_log_state(project.project.id)
         LOG.info("dispatched explore project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
         return True
 
-    def _maybe_run_auto_probe(self, project: ProjectDetail) -> str:
-        if project.project.id in self._auto_probe_runtime_done:
+    def _run_preflight_plugin(self, plugin: PreflightPlugin, project: ProjectDetail) -> str:
+        project_id = project.project.id
+        key = (plugin.name, project_id)
+        if key in self._preflight_runtime_done:
             return "skipped"
-        if self._auto_probe_already_recorded(project):
-            self._auto_probe_runtime_done.add(project.project.id)
+        if not plugin.enabled(self.config):
             return "skipped"
-        self._auto_probe_runtime_done.add(project.project.id)
-        origin = next((fact.description for fact in project.facts if fact.id == "origin"), "")
-        LOG.info(
-            "running web autoprobe project=%s timeout=%ss origin=%s",
-            project.project.id,
-            self.config.runtime.auto_probe_timeout,
-            origin,
-        )
+        self._preflight_runtime_done.add(key)
+        if plugin.already_recorded(project):
+            return "skipped"
         try:
-            result = run_web_auto_probe(
-                origin,
-                timeout_seconds=self.config.runtime.auto_probe_timeout,
-            )
+            result = plugin.produce(project, self.config)
         except Exception:
-            LOG.exception("web autoprobe crashed project=%s", project.project.id)
-            result = WebProbeResult(
-                hints=[f"{AUTOPROBE_MARKER} Web preflight crashed; continue with model-driven bootstrap."]
-            )
+            LOG.exception("preflight plugin crashed project=%s plugin=%s", project_id, plugin.name)
+            return "skipped"
+        if result is None:
+            return "skipped"
+        return self._apply_preflight_result(project_id, plugin.name, result)
 
+    def _apply_preflight_result(self, project_id: str, plugin_name: str, result: PreflightResult) -> str:
         changed = False
         for hint in result.hints:
-            response = self.client.create_hint(project.project.id, hint, AUTOPROBE_CREATOR)
+            response = self.client.create_hint(project_id, hint, result.creator)
             if response.status_code in (403, 409):
-                LOG.info(
-                    "web autoprobe hint skipped project=%s status=%s",
-                    project.project.id,
-                    response.status_code,
-                )
-                return "skipped"
+                LOG.info("preflight hint skipped project=%s plugin=%s status=%s", project_id, plugin_name, response.status_code)
+                return "updated" if changed else "skipped"
             if not response.ok:
                 LOG.warning(
-                    "web autoprobe hint write failed project=%s status=%s body=%s",
-                    project.project.id,
+                    "preflight hint write failed project=%s plugin=%s status=%s body=%s",
+                    project_id,
+                    plugin_name,
                     response.status_code,
                     response.text,
                 )
                 continue
             changed = True
+        if result.hints and changed:
+            LOG.info("recorded preflight hints project=%s plugin=%s category=%s count=%s", project_id, plugin_name, result.category, len(result.hints))
 
         if result.fact_description is None:
             return "updated" if changed else "skipped"
 
-        response = self.client.create_intent(
-            project.project.id,
-            ["origin"],
-            AUTOPROBE_INTENT_DESCRIPTION,
-            AUTOPROBE_CREATOR,
-        )
+        response = self.client.create_intent(project_id, ["origin"], result.intent_description, result.creator)
         if not response.ok or not isinstance(response.data, dict):
             LOG.warning(
-                "web autoprobe intent write failed project=%s status=%s body=%s",
-                project.project.id,
+                "preflight intent write failed project=%s plugin=%s status=%s body=%s",
+                project_id,
+                plugin_name,
                 response.status_code,
                 response.text,
             )
             return "updated" if changed else "skipped"
         intent_id = str(response.data["id"])
-        conclude = self.client.conclude(
-            project.project.id,
-            intent_id,
-            AUTOPROBE_CREATOR,
-            result.fact_description,
-        )
+        conclude = self.client.conclude(project_id, intent_id, result.creator, result.fact_description)
         if not conclude.ok or not isinstance(conclude.data, dict):
             LOG.warning(
-                "web autoprobe conclude failed project=%s intent=%s status=%s body=%s",
-                project.project.id,
+                "preflight conclude failed project=%s plugin=%s intent=%s status=%s body=%s",
+                project_id,
+                plugin_name,
                 intent_id,
                 conclude.status_code,
                 conclude.text,
@@ -565,27 +579,35 @@ class DispatcherLoop:
         fact = conclude.data.get("fact")
         fact_id = fact.get("id") if isinstance(fact, dict) else None
         if result.complete_description and isinstance(fact_id, str):
-            complete = self.client.complete(
-                project.project.id,
-                [fact_id],
-                result.complete_description,
-                AUTOPROBE_CREATOR,
-            )
+            complete = self.client.complete(project_id, [fact_id], result.complete_description, result.creator)
             if complete.ok:
-                LOG.info(
-                    "web autoprobe completed project=%s from=%s",
-                    project.project.id,
-                    [fact_id],
-                )
+                LOG.info("preflight completed project=%s plugin=%s from=%s", project_id, plugin_name, [fact_id])
                 return "completed"
             LOG.warning(
-                "web autoprobe complete failed project=%s fact=%s status=%s body=%s",
-                project.project.id,
+                "preflight complete failed project=%s plugin=%s fact=%s status=%s body=%s",
+                project_id,
+                plugin_name,
                 fact_id,
                 complete.status_code,
                 complete.text,
             )
-        return "updated" if changed else "skipped"
+        return "updated"
+
+    def _explore_graph_yaml(self, project: ProjectDetail, intent: Intent, fallback_yaml: str) -> str:
+        try:
+            return build_focused_graph_yaml(
+                project,
+                focus_intent=intent,
+                max_facts=self.config.runtime.context_max_facts,
+                recent_facts=self.config.runtime.context_recent_facts,
+            )
+        except Exception:
+            LOG.exception(
+                "focused graph context build failed, falling back to full graph project=%s intent=%s",
+                project.project.id,
+                intent.id,
+            )
+            return fallback_yaml
 
     def _select_worker(self, project_id: str, task_type: str) -> WorkerSelection:
         now = time.time()
@@ -629,20 +651,22 @@ class DispatcherLoop:
                 blocked_rejected=blocked_rejected,
                 blocked_task_type=blocked_task_type,
             )
-        ordered = choose_worker(candidates, running_counts)
+        top = choose_workers(candidates, running_counts, self.config.runtime.best_of_n)
+        chosen = random.choice(top) if top else None
         LOG.debug(
-            "worker selection project=%s task=%s candidates=%s blocked_busy=%s blocked_unhealthy=%s blocked_rejected=%s blocked_task_type=%s chosen=%s",
+            "worker selection project=%s task=%s candidates=%s top_n=%s blocked_busy=%s blocked_unhealthy=%s blocked_rejected=%s blocked_task_type=%s chosen=%s",
             project_id,
             task_type,
             [f"{worker.name}({running_counts.get(worker.name, 0)}/{worker.max_running},p{worker.priority})" for worker in candidates],
+            [worker.name for worker in top],
             blocked_busy,
             blocked_unhealthy,
             blocked_rejected,
             blocked_task_type,
-            ordered[0].name if ordered else None,
+            chosen.name if chosen else None,
         )
         return WorkerSelection(
-            worker=ordered[0] if ordered else None,
+            worker=chosen,
             blocked_busy=blocked_busy,
             blocked_unhealthy=blocked_unhealthy,
             blocked_rejected=blocked_rejected,
@@ -704,11 +728,6 @@ class DispatcherLoop:
         intents.sort(key=lambda intent: (intent.worker is not None, intent.created_at, intent.id))
         return intents[0]
 
-    def _auto_probe_already_recorded(self, project: ProjectDetail) -> bool:
-        if any(hint.content.startswith(AUTOPROBE_MARKER) for hint in project.hints):
-            return True
-        return any(intent.creator == AUTOPROBE_CREATOR for intent in project.intents)
-
     def _is_initial_project(self, project: ProjectDetail) -> bool:
         fact_ids = {fact.id for fact in project.facts}
         if fact_ids != {"origin", "goal"} or len(project.facts) != 2:
@@ -762,8 +781,19 @@ class DispatcherLoop:
         done = [future for future in self.futures if future.done()]
         for future in done:
             task = self.futures.pop(future)
+            duration_ms = int((time.monotonic() - task.dispatched_at) * 1000)
             try:
                 outcome = future.result()
+                self.trace.record(
+                    TaskSpan(
+                        project_id=task.project_id,
+                        task_type=task.task_type,
+                        worker_name=task.worker_name,
+                        outcome=outcome,
+                        duration_ms=duration_ms,
+                        intent_id=task.intent_id,
+                    )
+                )
                 if outcome == "cancelled":
                     LOG.info(
                         "task cancelled project=%s task=%s worker=%s",
@@ -824,6 +854,16 @@ class DispatcherLoop:
                         task.open_intent_count,
                     )
             except Exception:
+                self.trace.record(
+                    TaskSpan(
+                        project_id=task.project_id,
+                        task_type=task.task_type,
+                        worker_name=task.worker_name,
+                        outcome="crashed",
+                        duration_ms=duration_ms,
+                        intent_id=task.intent_id,
+                    )
+                )
                 LOG.exception("task crashed project=%s task=%s worker=%s", task.project_id, task.task_type, task.worker_name)
 
     def _cleanup_completed_containers(self, summaries: list[ProjectSummary]) -> None:
@@ -898,6 +938,22 @@ class DispatcherLoop:
                     task.task_type,
                     task.worker_name,
                     status,
+                )
+
+    def _cancel_over_budget_tasks(self) -> None:
+        if not self.budget.active:
+            return
+        for task in self.futures.values():
+            reason = self.budget.over_budget(task.project_id)
+            if reason is None:
+                continue
+            if task.cancellation.cancel(f"budget:{reason}"):
+                LOG.warning(
+                    "cancelling running task for over-budget project project=%s task=%s worker=%s reason=%s",
+                    task.project_id,
+                    task.task_type,
+                    task.worker_name,
+                    reason,
                 )
 
     def _initialize_reason_checkpoints(self, summaries: list[ProjectSummary]) -> None:

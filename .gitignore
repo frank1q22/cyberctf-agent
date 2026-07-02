@@ -8,6 +8,21 @@ __pycache__/
 build/
 dist/
 
+# JS / node
+node_modules/
+
+# Python test / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# scratch / verification workspaces
+.cyberagent-demo/
+.cyberagent-verify*/
+.cyberagent-render/
+
 .vscode/
 .idea/
 .DS_Store

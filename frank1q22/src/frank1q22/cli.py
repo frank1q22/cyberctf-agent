@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import os
 import socket
 import threading
@@ -16,7 +16,7 @@ from frank1q22.server import db
 
 @click.group()
 def main():
-    """CyberCTF Agent solver, powered by the Cairn fact graph."""
+    """CyberCTF Agent solver for fact-graph CTF workflows."""
 
 
 @main.command()
@@ -170,7 +170,7 @@ def run(
 
 
 @main.command()
-@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, CAIRN_SERVER_URL, or http://127.0.0.1:8000")
+@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, a legacy server URL alias, or http://127.0.0.1:8000")
 @click.option("--title", required=True, help="Challenge title")
 @click.option("--origin", required=True, help="Challenge entrypoint, files, URL, IP, port, or local path")
 @click.option(
@@ -197,7 +197,7 @@ def solve(server: str | None, title: str, origin: str, goal: str, hint: tuple[st
 
 
 @main.command()
-@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, CAIRN_SERVER_URL, or http://127.0.0.1:8000")
+@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, a legacy server URL alias, or http://127.0.0.1:8000")
 def status(server: str | None):
     """List CTF solving projects."""
     base_url = _server_url(server)
@@ -213,7 +213,7 @@ def status(server: str | None):
 
 @main.command()
 @click.argument("project_id")
-@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, CAIRN_SERVER_URL, or http://127.0.0.1:8000")
+@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, a legacy server URL alias, or http://127.0.0.1:8000")
 def show(project_id: str, server: str | None):
     """Show a project graph summary."""
     base_url = _server_url(server)
@@ -234,7 +234,7 @@ def show(project_id: str, server: str | None):
 @main.command("hint")
 @click.argument("project_id")
 @click.argument("content")
-@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, CAIRN_SERVER_URL, or http://127.0.0.1:8000")
+@click.option("--server", default=None, help="Server URL. Defaults to FRANK1Q22_SERVER_URL, a legacy server URL alias, or http://127.0.0.1:8000")
 def add_hint(project_id: str, content: str, server: str | None):
     """Add an operator hint to a running CTF project."""
     base_url = _server_url(server)
@@ -243,6 +243,61 @@ def add_hint(project_id: str, content: str, server: str | None):
     _raise_for_response(response)
     data = response.json()
     click.echo(f"added hint {data['id']} to {project_id}")
+
+
+@main.command("trace-report")
+@click.argument("trace_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--project", "project_id", default=None, help="Only aggregate spans for this project id")
+def trace_report(trace_path: Path, project_id: str | None):
+    """Aggregate a dispatcher trace JSONL into solve-rate and cost stats.
+
+    The dispatcher writes one JSON span per finished task when runtime.trace_path
+    is set. This turns that raw log into per-outcome / per-task-type / per-worker
+    counts plus duration percentiles, so A/B and budget questions can be answered
+    offline without a separate analytics stack.
+    """
+    import json
+
+    spans: list[dict] = []
+    for line_no, raw in enumerate(trace_path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            span = json.loads(line)
+        except json.JSONDecodeError:
+            click.echo(f"skipping malformed line {line_no}", err=True)
+            continue
+        if project_id and span.get("project_id") != project_id:
+            continue
+        spans.append(span)
+
+    if not spans:
+        click.echo("no spans matched")
+        return
+
+    def _tally(key: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for span in spans:
+            value = str(span.get(key, "unknown"))
+            counts[value] = counts.get(value, 0) + 1
+        return counts
+
+    def _percentile(values: list[int], pct: float) -> int:
+        if not values:
+            return 0
+        ordered = sorted(values)
+        idx = min(len(ordered) - 1, int(round((pct / 100.0) * (len(ordered) - 1))))
+        return ordered[idx]
+
+    durations = [int(span.get("duration_ms", 0)) for span in spans]
+
+    click.echo(f"spans: {len(spans)}" + (f" (project={project_id})" if project_id else ""))
+    click.echo(f"duration_ms: p50={_percentile(durations, 50)} p95={_percentile(durations, 95)} max={max(durations)}")
+    for label, key in (("outcome", "outcome"), ("task_type", "task_type"), ("worker", "worker_name")):
+        click.echo(f"by {label}:")
+        for name, count in sorted(_tally(key).items(), key=lambda kv: (-kv[1], kv[0])):
+            click.echo(f"  {name}: {count}")
 
 
 def _server_url(server: str | None) -> str:

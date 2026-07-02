@@ -11,14 +11,39 @@ common_env:
 
 runtime:
   interval: 3
-  max_workers: ${FRANK1Q22_MAX_WORKERS:-1}
-  max_running_projects: ${FRANK1Q22_MAX_RUNNING_PROJECTS:-1}
-  max_project_workers: ${FRANK1Q22_MAX_PROJECT_WORKERS:-1}
+  # Parallelism. Defaults enable real concurrent exploration: several open
+  # intents of the same project are worked in parallel instead of serially.
+  # Each running worker is one concurrent model/CLI call, so tune these to your
+  # API rate limits and budget via the matching env vars.
+  max_workers: ${FRANK1Q22_MAX_WORKERS:-3}
+  max_running_projects: ${FRANK1Q22_MAX_RUNNING_PROJECTS:-2}
+  max_project_workers: ${FRANK1Q22_MAX_PROJECT_WORKERS:-3}
   healthcheck_timeout: ${FRANK1Q22_HEALTHCHECK_TIMEOUT:-60}
   startup_healthcheck_required: ${FRANK1Q22_STARTUP_HEALTHCHECK_REQUIRED:-false}
   prompt_group: "ctf"
   auto_probe: ${CYBERAGENT_AUTO_PROBE:-true}
   auto_probe_timeout: ${CYBERAGENT_AUTO_PROBE_TIMEOUT:-25}
+  # Focused exploration context. An explore worker only needs the causal
+  # lineage of its own intent plus the current frontier, not the whole graph.
+  # When a project has more facts than context_max_facts, the explore prompt is
+  # trimmed to the relevant subgraph (origin/goal, intent lineage, open-intent
+  # frontier, and the most recent facts). reason keeps the full graph view.
+  context_max_facts: ${CYBERAGENT_CONTEXT_MAX_FACTS:-80}
+  context_recent_facts: ${CYBERAGENT_CONTEXT_RECENT_FACTS:-12}
+  # Observability: when set, every finished task appends a JSONL span
+  # (project/task/worker/outcome/duration) for A/B and cost analysis.
+  trace_path: "${CYBERAGENT_TRACE_PATH:-}"
+  # Budget governance / kill switch. 0 disables the limit. When a project
+  # exceeds either ceiling, the dispatcher stops dispatching new tasks for it
+  # and cancels any running ones.
+  project_budget_tasks: ${CYBERAGENT_PROJECT_BUDGET_TASKS:-0}
+  project_budget_seconds: ${CYBERAGENT_PROJECT_BUDGET_SECONDS:-0}
+  # Persist the planner's optional free-text "plan" as a marker hint so strategy
+  # carries across reason cycles. Refreshed only when the plan text changes.
+  reason_plan_persist: ${CYBERAGENT_REASON_PLAN_PERSIST:-true}
+  # Best-of-N candidate sampling for worker selection. 1 keeps strict priority
+  # selection; >1 samples among the top-N eligible workers to spread load.
+  best_of_n: ${CYBERAGENT_BEST_OF_N:-1}
 
 tasks:
   bootstrap:
@@ -37,15 +62,30 @@ container:
   image: "${CYBERAGENT_WORKER_IMAGE:-cyberagent-ctf-worker:latest}"
   network_mode: "${CYBERAGENT_WORKER_NETWORK:-host}"
   completed_action: "${CYBERAGENT_COMPLETED_ACTION:-stop}"
+  # Per-task ephemeral containers (docker mode only). When true, each task runs
+  # in its own container that is removed on completion for stronger isolation;
+  # the fact graph remains the durable cross-task memory. Default false reuses a
+  # shared per-project container.
+  per_task: ${CYBERAGENT_PER_TASK_CONTAINERS:-false}
   cap_add:
     - "NET_RAW"
     - "NET_ADMIN"
+  # Isolation hardening (docker mode only). All optional; empty list / empty
+  # string / 0 keeps prior behavior. To constrain egress, set network_mode to a
+  # restricted bridge network (or "none") above instead of "host".
+  cap_drop: []
+  security_opt: []
+  read_only: ${CYBERAGENT_WORKER_READ_ONLY:-false}
+  mem_limit: "${CYBERAGENT_WORKER_MEM_LIMIT:-}"
+  pids_limit: ${CYBERAGENT_WORKER_PIDS_LIMIT:-0}
 
 workers:
   - name: "${CYBERAGENT_WORKER_NAME:-ctf_executor}"
     type: "${CYBERAGENT_WORKER_TYPE:-codex}"
     task_types: [bootstrap, reason, explore]
-    max_running: ${FRANK1Q22_CODEX_WORKERS:-1}
+    # Concurrent tasks this worker may run. Must be >= max_project_workers for
+    # in-project parallelism to actually take effect with a single worker.
+    max_running: ${FRANK1Q22_CODEX_WORKERS:-3}
     priority: 0
     env:
       CODEX_MODEL: "${LLM_MODEL:-gpt-4o}"

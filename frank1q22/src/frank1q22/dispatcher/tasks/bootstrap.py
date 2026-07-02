@@ -1,7 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
 import time
+import uuid
 
 from frank1q22.dispatcher.config import DispatchConfig, WorkerConfig
 from frank1q22.dispatcher.contracts import (
@@ -14,11 +15,16 @@ from frank1q22.dispatcher.runtime.cancellation import TaskCancellation
 from frank1q22.dispatcher.runtime.containers import ContainerManager
 from frank1q22.dispatcher.runtime.heartbeat import HeartbeatLease
 from frank1q22.dispatcher.tasks.common import (
+    INTENT_DIR_ENV,
+    RESULT_FILE_ENV,
+    allocate_result_file,
     best_effort_release,
     cancel_reason,
     did_timeout,
+    intent_workspace_dir,
     project_allows_conclude_fallback,
     preview,
+    read_result_file,
     run_healthcheck,
     run_worker_process,
     write_conclude_result_with_fact_id,
@@ -40,11 +46,13 @@ def run_bootstrap_task(
 ) -> str:
     driver = get_driver(worker.type)
     task_started = time.perf_counter()
+    task_id = uuid.uuid4().hex[:12]
+    container_name: str | None = None
     healthcheck_timeout = config.runtime.healthcheck_timeout
     lease = HeartbeatLease.for_intent(client, project.project.id, intent.id, worker.name, config.runtime.interval)
     lease.start()
     try:
-        container_name = container_manager.ensure_running(project.project.id)
+        container_name = container_manager.acquire_container(project.project.id, task_id)
 
         LOG.info(
             "starting container exec project=%s intent=%s worker=%s phase=bootstrap_healthcheck timeout=%ss",
@@ -103,6 +111,8 @@ def run_bootstrap_task(
         session = driver.prepare_session()
         execute = driver.build_execute(worker, prompt, session)
         session = execute.session
+        result_file = allocate_result_file("bootstrap")
+        intent_dir = intent_workspace_dir(intent.id)
         execute_started = time.perf_counter()
         first = run_worker_process(
             container_manager,
@@ -113,6 +123,7 @@ def run_bootstrap_task(
             timeout_seconds=config.tasks.bootstrap.timeout,
             lease=lease,
             cancellation=cancellation,
+            extra_env={RESULT_FILE_ENV: result_file, INTENT_DIR_ENV: intent_dir},
         )
         execute_ms = int((time.perf_counter() - execute_started) * 1000)
         session = driver.extract_session(session, first.stdout, first.stderr)
@@ -141,7 +152,9 @@ def run_bootstrap_task(
             return "failed"
         if not did_timeout(first) and first.returncode == 0:
             try:
-                model_output = driver.extract_response_text(first.stdout, first.stderr)
+                model_output = read_result_file(container_manager, container_name, result_file)
+                if model_output is None:
+                    model_output = driver.extract_response_text(first.stdout, first.stderr)
                 payload = parse_json_output(model_output)
                 kind, data = validate_bootstrap_execute_payload(payload)
             except Exception as exc:
@@ -248,6 +261,8 @@ def run_bootstrap_task(
         return "failed"
     finally:
         lease.stop()
+        if container_name is not None:
+            container_manager.release_container(container_name)
 
 
 def _try_conclude_fallback(
@@ -303,7 +318,7 @@ def _try_conclude_fallback(
         best_effort_release(client, project.project.id, intent.id, worker.name)
         return "failed"
 
-    container_name = container_manager.ensure_running(project.project.id)
+    container_name = container_manager.ensure_phase_container(project.project.id, container_name)
 
     prompt = render_prompt(
         load_prompt(config.runtime.prompt_group, "bootstrap_conclude.md"),
@@ -311,6 +326,7 @@ def _try_conclude_fallback(
     )
     conclude_argv = driver.build_conclude(worker, prompt, session)
     LOG.info("starting bootstrap conclude fallback project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
+    result_file = allocate_result_file("bootstrap_conclude")
     conclude_started = time.perf_counter()
     result = run_worker_process(
         container_manager,
@@ -321,6 +337,7 @@ def _try_conclude_fallback(
         timeout_seconds=config.tasks.bootstrap.conclude_timeout,
         lease=lease,
         cancellation=cancellation,
+        extra_env={RESULT_FILE_ENV: result_file, INTENT_DIR_ENV: intent_workspace_dir(intent.id)},
     )
     conclude_ms = int((time.perf_counter() - conclude_started) * 1000)
     cancelled = cancel_reason(result, cancellation)
@@ -353,7 +370,9 @@ def _try_conclude_fallback(
         best_effort_release(client, project.project.id, intent.id, worker.name)
         return "failed"
     try:
-        model_output = driver.extract_response_text(result.stdout, result.stderr)
+        model_output = read_result_file(container_manager, container_name, result_file)
+        if model_output is None:
+            model_output = driver.extract_response_text(result.stdout, result.stderr)
         payload = parse_json_output(model_output)
         kind, data = validate_bootstrap_execute_payload(payload)
     except Exception as exc:

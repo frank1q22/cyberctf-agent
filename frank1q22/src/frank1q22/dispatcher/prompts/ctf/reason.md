@@ -1,4 +1,4 @@
-﻿# Task
+# Task
 You are the CTF planner for a fact graph. Facts are verified findings. Intents are exploration directions. Decide whether the current facts satisfy Goal; if not, propose the next high-value CTF solving intents.
 
 # Output Requirements
@@ -18,6 +18,11 @@ If Goal has not been satisfied and new work should be started:
 If Goal has not been satisfied and existing open intents already cover the best work:
 ```json
 {"accepted": true, "data": {}}
+```
+
+You may optionally include a short free-text `plan` (in Chinese) summarizing your current overall strategy. It is persisted across reason cycles to give continuity and does not replace intents:
+```json
+{"accepted": true, "data": {"plan": "先确认注入点，再提权读 flag", "intents": [{"from": ["f001"], "description": "..."}]}}
 ```
 
 # Planning Rules

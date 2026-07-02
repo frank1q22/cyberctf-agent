@@ -1,14 +1,45 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from frank1q22.server.models import Intent, ProjectMeta, ProjectReason
+from frank1q22.server.models import Fact, Intent, ProjectMeta, ProjectReason
+
+
+def fact_from_row(row: sqlite3.Row) -> Fact:
+    keys = row.keys()
+    artifacts: list[str] = []
+    if "artifacts" in keys and row["artifacts"]:
+        try:
+            decoded = json.loads(row["artifacts"])
+        except (ValueError, TypeError):
+            decoded = []
+        if isinstance(decoded, list):
+            artifacts = [str(item) for item in decoded]
+    return Fact(
+        id=row["id"],
+        description=row["description"],
+        type=(row["type"] if "type" in keys else None),
+        artifacts=artifacts,
+        verified=bool(row["verified"]) if "verified" in keys else False,
+    )
+
+
+def serialize_artifacts(artifacts: list[str]) -> str | None:
+    cleaned = [item for item in artifacts if item]
+    return json.dumps(cleaned, ensure_ascii=False) if cleaned else None
+
 
 def utcnow() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Millisecond precision. Second-granularity timestamps collapsed many
+    # events produced within the same second (bootstrap chains, preflight
+    # bursts), leaving their causal order ambiguous in the graph and timeline.
+    # SQLite julianday() and datetime.fromisoformat() both accept this format
+    # and compare correctly against any legacy second-granularity rows.
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def next_project_id(conn: sqlite3.Connection) -> str:

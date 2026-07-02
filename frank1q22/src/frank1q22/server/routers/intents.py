@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter
+from fastapi import APIRouter
 
 from frank1q22.server.db import get_conn
 from frank1q22.server.models import (
@@ -11,11 +11,14 @@ from frank1q22.server.models import (
 )
 from frank1q22.server.services import (
     check_project_active,
+    fact_from_row,
     get_claimable_open_intent_or_404,
+    get_intent_or_404,
     get_releasable_open_intent_or_404,
     intent_to_model,
     next_fact_id,
     next_intent_id,
+    serialize_artifacts,
     utcnow,
     validate_facts_exist,
     validate_intent_creator_worker,
@@ -122,14 +125,31 @@ def release(project_id: str, intent_id: str, body: HeartbeatRequest):
 def conclude(project_id: str, intent_id: str, body: ConcludeRequest):
     with get_conn() as conn:
         check_project_active(conn, project_id)
+
+        # Idempotent conclude: if this intent was already concluded (e.g. a
+        # retried request after a successful-but-unacknowledged write), return
+        # the existing fact instead of erroring or appending a duplicate.
+        existing = get_intent_or_404(conn, project_id, intent_id)
+        if existing["to_fact_id"] is not None:
+            fact_row = conn.execute(
+                "SELECT * FROM facts WHERE id = ? AND project_id = ?",
+                (existing["to_fact_id"], project_id),
+            ).fetchone()
+            if fact_row is not None:
+                return ConcludeResponse(
+                    fact=fact_from_row(fact_row),
+                    intent=intent_to_model(conn, existing, project_id),
+                )
+
         get_claimable_open_intent_or_404(conn, project_id, intent_id, body.worker)
 
         now = utcnow()
         fid = next_fact_id(conn, project_id)
 
+        artifacts_json = serialize_artifacts(body.artifacts)
         conn.execute(
-            "INSERT INTO facts (id, project_id, description) VALUES (?, ?, ?)",
-            (fid, project_id, body.description),
+            "INSERT INTO facts (id, project_id, description, type, artifacts, verified) VALUES (?, ?, ?, ?, ?, ?)",
+            (fid, project_id, body.description, body.type, artifacts_json, 1 if body.verified else 0),
         )
         conn.execute(
             "UPDATE intents SET to_fact_id = ?, worker = ?, last_heartbeat_at = ?, concluded_at = ? WHERE id = ? AND project_id = ?",
@@ -142,6 +162,12 @@ def conclude(project_id: str, intent_id: str, body: ConcludeRequest):
         ).fetchone()
 
         return ConcludeResponse(
-            fact=Fact(id=fid, description=body.description),
+            fact=Fact(
+                id=fid,
+                description=body.description,
+                type=body.type,
+                artifacts=body.artifacts,
+                verified=body.verified,
+            ),
             intent=intent_to_model(conn, updated, project_id),
         )

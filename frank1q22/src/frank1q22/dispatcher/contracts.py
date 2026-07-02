@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from typing import Any
 
@@ -61,8 +61,44 @@ def _looks_like_bootstrap_conclude_data(payload: dict[str, Any]) -> bool:
     return _is_dict(payload.get("fact"))
 
 
+_EXPLORE_OPTIONAL_KEYS = {"type", "artifacts", "verified"}
+
+
 def _looks_like_explore_data(payload: dict[str, Any]) -> bool:
-    return isinstance(payload, dict) and set(payload) == {"description"}
+    if not isinstance(payload, dict):
+        return False
+    keys = set(payload)
+    return "description" in keys and keys <= ({"description"} | _EXPLORE_OPTIONAL_KEYS)
+
+
+def _extract_fact_meta(data: dict[str, Any]) -> dict[str, Any]:
+    meta: dict[str, Any] = {"fact_type": None, "artifacts": [], "verified": False}
+    raw_type = data.get("type")
+    if isinstance(raw_type, str) and raw_type.strip():
+        meta["fact_type"] = raw_type.strip().lower()
+    raw_artifacts = data.get("artifacts")
+    if isinstance(raw_artifacts, list):
+        meta["artifacts"] = [item.strip() for item in raw_artifacts if isinstance(item, str) and item.strip()]
+    meta["verified"] = bool(data.get("verified"))
+    return meta
+
+
+def extract_reason_plan(payload: dict[str, Any]) -> str | None:
+    """Return the planner's optional free-text plan, if present.
+
+    The reason contract is unchanged: ``plan`` is an optional sibling of
+    ``intents``/``complete`` inside the wrapped ``data`` object (or at the top
+    level for bare payloads). This reader never raises so plan persistence can
+    never break the core reason flow.
+    """
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    source = data if isinstance(data, dict) else payload
+    plan = source.get("plan")
+    if isinstance(plan, str) and plan.strip():
+        return plan.strip()
+    return None
 
 
 def validate_reason_payload(
@@ -192,10 +228,11 @@ def _normalize_attack_path(value: Any) -> list[dict[str, str]]:
     return steps[:12]
 
 
-def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None]:
+def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None, dict[str, Any]]:
+    empty_meta = {"fact_type": None, "artifacts": [], "verified": False}
     accepted, data = _unwrap_wrapped_payload(payload)
     if accepted is False:
-        return "rejected", None
+        return "rejected", None, empty_meta
     if accepted is None:
         if not _looks_like_explore_data(payload):
             raise ValueError("accepted must be true or false")
@@ -205,4 +242,4 @@ def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None]:
     description = data.get("description")
     if not isinstance(description, str) or not description.strip():
         raise ValueError("description is required")
-    return "fact", description.strip()
+    return "fact", description.strip(), _extract_fact_meta(data)

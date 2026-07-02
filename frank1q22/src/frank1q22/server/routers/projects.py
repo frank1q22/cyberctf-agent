@@ -1,4 +1,6 @@
-﻿from fastapi import APIRouter, HTTPException
+import hashlib
+
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from frank1q22.server.db import get_conn
 from frank1q22.server.models import (
@@ -24,6 +26,7 @@ from frank1q22.server.services import (
     clear_project_reason,
     expire_reason_leases,
     expire_workers,
+    fact_from_row,
     get_completion_intent_or_409,
     get_project_or_404,
     intent_to_model,
@@ -114,7 +117,7 @@ def create_project(body: CreateProjectRequest):
 
 
 @router.get("/projects/{project_id}", response_model=ProjectDetail)
-def get_project(project_id: str):
+def get_project(project_id: str, request: Request, response: Response):
     with get_conn() as conn:
         expire_workers(conn, project_id)
         expire_reason_leases(conn, project_id)
@@ -128,12 +131,24 @@ def get_project(project_id: str):
             (project_id,),
         ).fetchall()
 
-        return ProjectDetail(
+        detail = ProjectDetail(
             project=project_meta_from_row(row),
-            facts=[Fact(**dict(f)) for f in facts],
+            facts=[fact_from_row(f) for f in facts],
             intents=build_intents(conn, project_id),
             hints=[Hint(**dict(h)) for h in hints],
         )
+
+    # Content-addressed ETag over the serialized detail. The UI polls this
+    # endpoint every few seconds; a matching If-None-Match lets an unchanged
+    # graph short-circuit as 304 so the client skips a full re-render. The tag
+    # is derived only from response content, so it stays correct regardless of
+    # timeout sweeps above.
+    body = detail.model_dump_json(by_alias=True)
+    etag = 'W/"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] + '"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    response.headers["ETag"] = etag
+    return detail
 
 
 @router.delete("/projects/{project_id}", status_code=204)

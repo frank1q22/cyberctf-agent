@@ -1,0 +1,57 @@
+<svg width="1600" height="720" viewBox="0 0 1600 720" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CyberCTF Agent promotional banner">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1600" y1="0" y2="720" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#04131f"/>
+      <stop offset="0.52" stop-color="#07101d"/>
+      <stop offset="1" stop-color="#08140f"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="130" x2="1180" y1="100" y2="620" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#19d8ff"/>
+      <stop offset="0.58" stop-color="#4df06d"/>
+      <stop offset="1" stop-color="#ffb451"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1600" height="720" rx="40" fill="url(#bg)"/>
+  <g opacity="0.38">
+    <path d="M0 156H1600M0 300H1600M0 444H1600M0 588H1600" stroke="#E6FBFF" stroke-width="1"/>
+    <path d="M160 0V720M320 0V720M480 0V720M640 0V720M800 0V720M960 0V720M1120 0V720M1280 0V720M1440 0V720" stroke="#E6FBFF" stroke-width="1"/>
+  </g>
+  <g opacity="0.35">
+    <path d="M70 610L330 350L610 430L860 190L1250 280L1485 105" stroke="#19D8FF" stroke-width="5"/>
+    <path d="M115 120L420 250L700 170L1050 440L1400 360" stroke="#4DF06D" stroke-width="4"/>
+  </g>
+  <g filter="url(#glow)">
+    <circle cx="330" cy="350" r="14" fill="#19D8FF"/>
+    <circle cx="610" cy="430" r="14" fill="#4DF06D"/>
+    <circle cx="860" cy="190" r="14" fill="#8D6BFF"/>
+    <circle cx="1250" cy="280" r="14" fill="#FFB451"/>
+  </g>
+  <g transform="translate(92 102)">
+    <rect x="0" y="0" width="292" height="52" rx="26" fill="#07111D" stroke="#19D8FF" stroke-width="2"/>
+    <circle cx="34" cy="26" r="8" fill="#4DF06D"/>
+    <text x="58" y="34" fill="#BFEFFF" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">AUTHORIZED CTF AGENT</text>
+    <text x="0" y="164" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="104" font-weight="900">CyberCTF Agent</text>
+    <text x="0" y="234" fill="#AEB7C7" font-family="Segoe UI, Arial, sans-serif" font-size="36" font-weight="600">Fact-graph solving workflow for training, replay, and agent research.</text>
+    <g transform="translate(0 310)">
+      <rect x="0" y="0" width="230" height="70" rx="18" fill="#09121F" stroke="#4DF06D" stroke-width="2"/>
+      <text x="28" y="45" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800">Fact Graph</text>
+      <rect x="252" y="0" width="230" height="70" rx="18" fill="#09121F" stroke="#8D6BFF" stroke-width="2"/>
+      <text x="280" y="45" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800">Web Preflight</text>
+      <rect x="504" y="0" width="230" height="70" rx="18" fill="#09121F" stroke="#FFB451" stroke-width="2"/>
+      <text x="532" y="45" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800">Isolated Workers</text>
+    </g>
+  </g>
+  <g transform="translate(1040 370)">
+    <rect x="0" y="0" width="405" height="210" rx="28" fill="#07111D" stroke="#2B3A51" stroke-width="2"/>
+    <text x="34" y="58" fill="#AEB7C7" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">GitHub</text>
+    <text x="34" y="112" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="900">frank1q22</text>
+    <text x="34" y="162" fill="#F7FBFF" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="900">/ cyberctf-agent</text>
+  </g>
+</svg>
