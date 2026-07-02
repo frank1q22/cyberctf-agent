@@ -114,7 +114,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     subgraph 用户面
-        UI["🕸️ Web Graph UI<br/>127.0.0.1:8000"]
+        LAND["🏠 官网首页<br/>127.0.0.1:8000/"]
+        UI["🕸️ 控制台<br/>127.0.0.1:8000/app"]
         CLI["⌨️ CLI"]
     end
     subgraph "FastAPI Server · 校验 / 写库 / 管超时"
@@ -130,7 +131,7 @@ flowchart LR
     subgraph "Kali / CyberCTF Worker · 完全隔离"
         W["claude / codex / pi CLI<br/>nmap · sqlmap · pwntools · nuclei · ffuf · ghidra"]
     end
-    UI & CLI -- HTTP --> API
+    LAND & UI & CLI -- HTTP --> API
     LOOP -- HTTP --> API
     T -- docker exec --> W
     W -- "写 result.json" --> T
@@ -164,7 +165,12 @@ uv run --project frank1q22 cyberagent hint <project_id> "Focus on the JWT cookie
 
 ## 06 · 图可视化界面
 
-浏览器里打开 `http://127.0.0.1:8000`，整张事实图实时铺开。点开任意节点，就能看到它是被哪条 Intent、哪个 worker 产出的——**看得见的推理，点得开的证据。**
+| 路径 | 用途 |
+|:--|:--|
+| `http://127.0.0.1:8000/` | **官网首页** — 产品介绍、架构说明、进入控制台的入口 |
+| `http://127.0.0.1:8000/app` | **控制台** — 事实图、时间线、项目创建与回放 |
+
+浏览器打开 **`/app`**，整张事实图实时铺开。点开任意节点，就能看到它是被哪条 Intent、哪个 worker 产出的——**看得见的推理，点得开的证据。** 控制台左上角有「官网首页」可回到 `/`。
 
 <div align="center">
 <img src="site/preview/desktop-full.png" alt="CyberCTF Agent 完整界面" width="90%" />
@@ -213,7 +219,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-cyberagent.ps1 -Mode do
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallPrerequisites -BuildWorkerImage -Start
 ```
 
-浏览器打开 `http://127.0.0.1:8000` → **Create Challenge** → 贴上目标 URL / host:port / 文件路径 → **Create & Start**。标题和目标自动填好，类型和 hints 可选。
+浏览器打开 `http://127.0.0.1:8000/` 看官网，点 **进入控制台**（或直接访问 `http://127.0.0.1:8000/app`）→ **Create Challenge** → 贴上目标 URL / host:port / 文件路径 → **Create & Start**。标题和目标自动填好，类型和 hints 可选。
 
 <details>
 <summary><b>Linux / Docker Compose</b></summary>
@@ -277,7 +283,7 @@ CYBERAGENT_WORKER_IMAGE=cyberagent-ctf-worker:latest
 
 ### API 安全（可选）
 
-默认无鉴权（本地 `127.0.0.1` 足够安全）。暴露到 `0.0.0.0` / Docker 时设一个共享 token——Dispatcher 自动复用同一变量，UI 在 **本地偏好 → API 令牌** 填入即可：
+默认无鉴权（本地 `127.0.0.1` 足够安全）。暴露到 `0.0.0.0` / Docker 时设一个共享 token——Dispatcher 自动复用同一变量，UI 在 **本地偏好 → API 令牌** 填入即可。`/`、`/app`、`/health`、`/static` 始终免鉴权（官网与控制台页面可正常加载）。
 
 ```env
 FRANK1Q22_API_TOKEN=change-me                 # API 路由要求 Bearer / X-API-Token
